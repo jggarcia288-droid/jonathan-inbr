@@ -5,7 +5,7 @@ WORKDIR /app
 
 # Instalar dependencias primero para aprovechar la caché de Docker
 COPY package*.json ./
-RUN npm install
+RUN npm install --legacy-peer-deps
 
 # Variables públicas de Vite requeridas en tiempo de compilación (frontend)
 ARG VITE_SUPABASE_URL

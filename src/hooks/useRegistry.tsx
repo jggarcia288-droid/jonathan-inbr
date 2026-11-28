@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { BREEDERS_DIRECTORY, DogRecord } from '../data/registryData';
 import { supabase, SupabasePerro, searchDogInSupabase as libSearchDog } from '../lib/supabase';
-import { getBreedImageByIdOrName } from '../utils/breedImages';
+import { getBreedImageByIdOrName, isLegacyStockUrl, resolveOfficialBreed } from '../utils/breedImages';
 
 export { supabase };
 
@@ -26,8 +26,8 @@ export interface RegistryContextType {
 
 export const RegistryContext = createContext<RegistryContextType | undefined>(undefined);
 
-const LOCAL_STORAGE_DOGS_KEY = 'inbr_registry_cache_v3';
-const LEGACY_STORAGE_DOGS_KEYS = ['inbr_custom_dogs_v2', 'inbr_custom_dogs', 'inbr_excel_dogs', 'inbr_dogs'];
+const LOCAL_STORAGE_DOGS_KEY = 'inbr_registry_cache_v4';
+const LEGACY_STORAGE_DOGS_KEYS = ['inbr_registry_cache_v3', 'inbr_custom_dogs_v2', 'inbr_custom_dogs', 'inbr_excel_dogs', 'inbr_dogs'];
 const LOCAL_STORAGE_BREEDERS_KEY = 'inbr_custom_breeders_v2';
 
 import { 
@@ -77,17 +77,19 @@ function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
 // Helper to convert a Supabase 'perros' row into the application's DogRecord format
 export function mapSupabaseToDogRecord(p: SupabasePerro): DogRecord {
   const isFemale = p.sexo?.toUpperCase().includes('HEMBRA') || p.sexo?.toUpperCase() === 'F';
-  const photo = Array.isArray(p.fotos) && p.fotos.length > 0 && p.fotos[0]
-    ? p.fotos[0] 
-    : getBreedImageByIdOrName(p.raza || '');
+  const regTrimmed = (p.numero_registro || '').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+  const resolvedBreed = resolveOfficialBreed(regTrimmed, p.raza);
+  const storedPhoto = Array.isArray(p.fotos) && p.fotos.length > 0 ? p.fotos[0] : '';
+  const photo = storedPhoto && !isLegacyStockUrl(storedPhoto)
+    ? storedPhoto
+    : getBreedImageByIdOrName(resolvedBreed, regTrimmed);
 
   const rawSire = (p.id_padre || '').replace(/\s+/g, ' ').trim();
   const rawDam = (p.id_madre || '').replace(/\s+/g, ' ').trim();
   const sireName = !isPlaceholderAncestor(rawSire) ? rawSire : 'SIN REGISTRO';
   const damName = !isPlaceholderAncestor(rawDam) ? rawDam : 'SIN REGISTRO';
 
-  const regTrimmed = (p.numero_registro || '').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
-  const isCamada = /^CA\d/i.test(regTrimmed) || 
+  const isCamada = /^(?:CA|CU|CPR|CGTB|CKM|CTRI|SBCC|C)\d/i.test(regTrimmed) || 
                   (p.tipo_registro && p.tipo_registro.toUpperCase().includes('CAMADA'));
 
   // Relational distinction: Resolving conflict where puppy was erroneously named after sire
@@ -145,7 +147,7 @@ export function mapSupabaseToDogRecord(p: SupabasePerro): DogRecord {
     regNumber: regTrimmed,
     microchip: cleanChip,
     name: resolvedName,
-    breed: (p.raza || '').trim() || 'SIN ESPECIFICAR',
+    breed: resolvedBreed,
     variety: isCamada ? 'Camada Registrada' : 'Standard',
     gender: isFemale ? 'Hembra' : 'Macho',
     dob: p.fecha_nac || (isCamada ? '2024-01-01' : '2023-01-01'),
@@ -404,11 +406,13 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     }
 
-    const recordsToInsert = newDogs.map((d) => ({
-      numero_registro: d.regNumber.replace(/\*/g, '').trim().toUpperCase(),
-      nombre: d.name.trim().toUpperCase(),
-      raza: d.breed,
-      sexo: d.gender === 'Hembra' ? 'HEMBRA' : 'MACHO',
+    const recordsToInsert = newDogs.map((d) => {
+      const cleanReg = d.regNumber.replace(/\*/g, '').trim().toUpperCase();
+      return {
+        numero_registro: cleanReg,
+        nombre: d.name.trim().toUpperCase(),
+        raza: resolveOfficialBreed(cleanReg, d.breed),
+        sexo: d.gender === 'Hembra' ? 'HEMBRA' : 'MACHO',
       color: d.color || '',
       chip: d.microchip ? d.microchip.trim() : null,
       id_padre: d.sire || null,
@@ -416,7 +420,8 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       propietario_nombre: d.owner || null,
       estado: 'APROBADO',
       tipo_registro: 'EXCEL_IMPORT',
-    }));
+      };
+    });
 
     let supabaseSaved = 0;
     const batchSize = 100;

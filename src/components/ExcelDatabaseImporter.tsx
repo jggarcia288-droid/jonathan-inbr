@@ -2,7 +2,7 @@ import React, { useState, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { useRegistry } from '../context/RegistryContext';
 import { DogRecord } from '../data/registryData';
-import { getBreedImageByIdOrName } from '../utils/breedImages';
+import { getBreedImageByIdOrName, resolveOfficialBreed } from '../utils/breedImages';
 import confetti from 'canvas-confetti';
 import { 
   FileSpreadsheet, 
@@ -82,7 +82,8 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   const parseSheetRows = (
     worksheet: XLSX.WorkSheet,
     batchStamp: string,
-    sheetOffset: number
+    sheetOffset: number,
+    sheetName?: string
   ): { rows: DogRecord[]; cols: DetectedColumnsSummary } => {
     const aoa: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' }) as any[][];
     if (!aoa || aoa.length === 0) {
@@ -196,7 +197,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       const damReg = (damRegCol ? cellToCleanText(row[damRegCol]) : '') || '—';
       let owner = (ownerCol ? cellToCleanText(row[ownerCol]) : '') || 'Criadero Oficial INBR';
 
-      const isCamada = /^CA\d/i.test(reg);
+      const isCamada = /^(?:CA|CU|CPR|CGTB|CKM|CTRI|SBCC|C)\d/i.test(reg);
       if (isCamada && (!name || name.toUpperCase() === sire.toUpperCase() || name.toUpperCase() === dam.toUpperCase())) {
         name = `CACHORRO ${reg.toUpperCase()}`;
       } else if (!name) {
@@ -210,7 +211,8 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         owner = 'Criadero Oficial INBR';
       }
 
-      const breed = (breedCol ? cellToCleanText(row[breedCol]) : '') || 'SIN ESPECIFICAR';
+      const rawBreed = breedCol ? cellToCleanText(row[breedCol]) : '';
+      const breed = resolveOfficialBreed(reg, rawBreed, sheetName);
       const variety = (varietyCol ? cellToCleanText(row[varietyCol]) : '') || (isCamada ? 'Camada Registrada' : 'Standard');
       const genderRaw = (genderCol ? cellToCleanText(row[genderCol]) : '').toLowerCase();
       const gender: 'Macho' | 'Hembra' =
@@ -242,7 +244,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         damReg,
         points,
         titles,
-        imageUrl: getBreedImageByIdOrName(breed),
+        imageUrl: getBreedImageByIdOrName(breed, reg),
         status: 'ACTIVE_VALIDATED',
       });
     });
@@ -263,7 +265,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     targets.forEach((sheetName) => {
       const ws = workbook.Sheets[sheetName];
       if (!ws) return;
-      const { rows, cols } = parseSheetRows(ws, batchStamp, allDogs.length);
+      const { rows, cols } = parseSheetRows(ws, batchStamp, allDogs.length, sheetName);
       if (rows.length > 0) {
         if (!firstCols) firstCols = cols;
         allDogs = allDogs.concat(rows);
