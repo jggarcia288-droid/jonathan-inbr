@@ -1256,6 +1256,32 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     a.click();
   };
 
+  const filteredDomItems = useMemo(() => {
+    const q = deferredDomSearchQuery.toLowerCase();
+    return scannedItems.filter((item) => {
+      const matchesSearch =
+        !q ||
+        item.text.toLowerCase().includes(q) ||
+        item.section.toLowerCase().includes(q) ||
+        item.tag.toLowerCase().includes(q);
+
+      const matchesSection = domSectionFilter === 'ALL' || item.section === domSectionFilter;
+
+      const matchesTag =
+        domTagFilter === 'ALL' ||
+        (domTagFilter === 'TITLES' && ['H1', 'H2', 'H3', 'H4', 'H5'].includes(item.tag)) ||
+        (domTagFilter === 'PARAGRAPHS' && item.tag === 'P') ||
+        (domTagFilter === 'OTHER' && !['H1', 'H2', 'H3', 'H4', 'H5', 'P'].includes(item.tag));
+
+      return matchesSearch && matchesSection && matchesTag;
+    });
+  }, [scannedItems, deferredDomSearchQuery, domSectionFilter, domTagFilter]);
+
+  const availableDomSections = useMemo(
+    () => Array.from(new Set(scannedItems.map((i) => i.section))),
+    [scannedItems]
+  );
+
   if (!isOpen) return null;
 
   // Authentication Handlers (Secure wipe on exit, no credentials stored in component state)
@@ -1290,32 +1316,6 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
 
   const isMasterUser = user?.role === 'MASTER';
   const isCurrentRepAllowedToPrint = isMasterUser || user?.canPrint;
-
-  const filteredDomItems = useMemo(() => {
-    const q = deferredDomSearchQuery.toLowerCase();
-    return scannedItems.filter((item) => {
-      const matchesSearch =
-        !q ||
-        item.text.toLowerCase().includes(q) ||
-        item.section.toLowerCase().includes(q) ||
-        item.tag.toLowerCase().includes(q);
-
-      const matchesSection = domSectionFilter === 'ALL' || item.section === domSectionFilter;
-
-      const matchesTag =
-        domTagFilter === 'ALL' ||
-        (domTagFilter === 'TITLES' && ['H1', 'H2', 'H3', 'H4', 'H5'].includes(item.tag)) ||
-        (domTagFilter === 'PARAGRAPHS' && item.tag === 'P') ||
-        (domTagFilter === 'OTHER' && !['H1', 'H2', 'H3', 'H4', 'H5', 'P'].includes(item.tag));
-
-      return matchesSearch && matchesSection && matchesTag;
-    });
-  }, [scannedItems, deferredDomSearchQuery, domSectionFilter, domTagFilter]);
-
-  const availableDomSections = useMemo(
-    () => Array.from(new Set(scannedItems.map((i) => i.section))),
-    [scannedItems]
-  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/95 backdrop-blur-md overflow-hidden animate-fadeIn print:p-0 print:bg-white print:overflow-visible">
