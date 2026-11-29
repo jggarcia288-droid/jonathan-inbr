@@ -79,6 +79,8 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
   className = '',
 }) => {
   const { findDogByQuery } = useRegistry();
+  const findPedigreeDog = (q?: string) =>
+    q ? findDogByQuery(q, { includeGenogramRefs: true }) : undefined;
   const [activeGenTab, setActiveGenTab] = useState<1 | 2 | 3 | 4>(1);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
@@ -88,7 +90,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
     setTimeout(() => setFeedbackMessage(null), 3500);
   };
 
-  // Helper to cascade parent and grandparent lookup into Gen 3 and Gen 4
+  // Helper to cascade parent and grandparent lookup into Gen 3 and Gen 4 across ALL tables & countries
   const cascadeG3AndG4 = (
     dogObj: any,
     g3SireIdx: number,
@@ -100,7 +102,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
 
     // Resolve G3 Sire
     if (dogObj.sire) {
-      const g3SireObj = findDogByQuery(dogObj.sireReg || dogObj.sire);
+      const g3SireObj = findPedigreeDog(dogObj.sireReg || dogObj.sire) || findPedigreeDog(dogObj.sire);
       updated.g3[g3SireIdx] = {
         name: dogObj.sire,
         color: g3SireObj?.color || 'Color Oficial en DB',
@@ -111,7 +113,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
 
       // Resolve G4 from G3 Sire
       if (g3SireObj?.sire) {
-        const g4SS = findDogByQuery(g3SireObj.sireReg || g3SireObj.sire);
+        const g4SS = findPedigreeDog(g3SireObj.sireReg || g3SireObj.sire) || findPedigreeDog(g3SireObj.sire);
         updated.g4[g3SireIdx * 2] = {
           name: g3SireObj.sire,
           color: g4SS?.color || 'Color Oficial en DB',
@@ -121,7 +123,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
         count++;
       }
       if (g3SireObj?.dam) {
-        const g4SD = findDogByQuery(g3SireObj.damReg || g3SireObj.dam);
+        const g4SD = findPedigreeDog(g3SireObj.damReg || g3SireObj.dam) || findPedigreeDog(g3SireObj.dam);
         updated.g4[g3SireIdx * 2 + 1] = {
           name: g3SireObj.dam,
           color: g4SD?.color || 'Color Oficial en DB',
@@ -134,7 +136,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
 
     // Resolve G3 Dam
     if (dogObj.dam) {
-      const g3DamObj = findDogByQuery(dogObj.damReg || dogObj.dam);
+      const g3DamObj = findPedigreeDog(dogObj.damReg || dogObj.dam) || findPedigreeDog(dogObj.dam);
       updated.g3[g3DamIdx] = {
         name: dogObj.dam,
         color: g3DamObj?.color || 'Color Oficial en DB',
@@ -145,7 +147,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
 
       // Resolve G4 from G3 Dam
       if (g3DamObj?.sire) {
-        const g4DS = findDogByQuery(g3DamObj.sireReg || g3DamObj.sire);
+        const g4DS = findPedigreeDog(g3DamObj.sireReg || g3DamObj.sire) || findPedigreeDog(g3DamObj.sire);
         updated.g4[g3DamIdx * 2] = {
           name: g3DamObj.sire,
           color: g4DS?.color || 'Color Oficial en DB',
@@ -155,7 +157,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
         count++;
       }
       if (g3DamObj?.dam) {
-        const g4DD = findDogByQuery(g3DamObj.damReg || g3DamObj.dam);
+        const g4DD = findPedigreeDog(g3DamObj.damReg || g3DamObj.dam) || findPedigreeDog(g3DamObj.dam);
         updated.g4[g3DamIdx * 2 + 1] = {
           name: g3DamObj.dam,
           color: g4DD?.color || 'Color Oficial en DB',
@@ -182,14 +184,14 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
       isExistingInDb: true,
     };
 
-    // Attempt cascade lookup if the dog exists with sire/dam in registry
-    const fullDog = findDogByQuery(item.regNumber) || findDogByQuery(item.name);
+    // Attempt cascade lookup across all tables (official, camada, edicion especial, genograma) & countries
+    const fullDog = findPedigreeDog(item.regNumber) || findPedigreeDog(item.name);
     let cascadedCount = 0;
 
     if (fullDog) {
       if (target === 'sire') {
         if (fullDog.sire) {
-          const ssDog = findDogByQuery(fullDog.sireReg || fullDog.sire);
+          const ssDog = findPedigreeDog(fullDog.sireReg || fullDog.sire) || findPedigreeDog(fullDog.sire);
           updated.sireSire = {
             name: fullDog.sire,
             color: ssDog?.color || 'Color Oficial en DB',
@@ -200,7 +202,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
           cascadedCount += cascadeG3AndG4(ssDog, 0, 1, updated);
         }
         if (fullDog.dam) {
-          const sdDog = findDogByQuery(fullDog.damReg || fullDog.dam);
+          const sdDog = findPedigreeDog(fullDog.damReg || fullDog.dam) || findPedigreeDog(fullDog.dam);
           updated.sireDam = {
             name: fullDog.dam,
             color: sdDog?.color || 'Color Oficial en DB',
@@ -212,7 +214,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
         }
       } else {
         if (fullDog.sire) {
-          const dsDog = findDogByQuery(fullDog.sireReg || fullDog.sire);
+          const dsDog = findPedigreeDog(fullDog.sireReg || fullDog.sire) || findPedigreeDog(fullDog.sire);
           updated.damSire = {
             name: fullDog.sire,
             color: dsDog?.color || 'Color Oficial en DB',
@@ -223,7 +225,7 @@ export const HomologationPedigreeBuilder: React.FC<HomologationPedigreeBuilderPr
           cascadedCount += cascadeG3AndG4(dsDog, 4, 5, updated);
         }
         if (fullDog.dam) {
-          const ddDog = findDogByQuery(fullDog.damReg || fullDog.dam);
+          const ddDog = findPedigreeDog(fullDog.damReg || fullDog.dam) || findPedigreeDog(fullDog.dam);
           updated.damDam = {
             name: fullDog.dam,
             color: ddDog?.color || 'Color Oficial en DB',

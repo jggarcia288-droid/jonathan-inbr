@@ -20,6 +20,10 @@ export interface DogRecord {
   titles: string[];
   imageUrl: string;
   status: 'ACTIVE_VALIDATED' | 'CHAMPION' | 'PENDING';
+  isGenogramRef?: boolean;
+  storageKey?: string;
+  sourceTable?: string;
+  tableCategory?: 'OFICIAL' | 'CAMADA' | 'EDICION_ESPECIAL' | 'GENOGRAMA';
   extraFields?: Record<string, string>;
   genogram?: {
     sire: {

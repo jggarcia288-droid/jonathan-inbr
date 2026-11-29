@@ -174,7 +174,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     remainingInactivitySeconds,
     resetInactivityTimer
   } = useAuth();
-  const { dogs, breeders, isLoadingSupabase, refreshFromSupabase, updateDogRecord, deleteDogRecord } = useRegistry();
+  const { dogs, genogramDogs, allPedigreeDogs, breeders, isLoadingSupabase, refreshFromSupabase, updateDogRecord, deleteDogRecord } = useRegistry();
   const { content, updateContent, resetContent } = useDynamicContent();
   const { unreadCount } = useNotifications();
   const [editingDogReg, setEditingDogReg] = useState<string | null>(null);
@@ -357,10 +357,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   };
 
   // =========================================================================
-  // 1. BUSCADOR CENTRALIZADO STATE
+  // 1. BUSCADOR CENTRALIZADO STATE (BUSCA EN TODAS LAS TABLAS Y PAÍSES)
   // =========================================================================
   const [searchQuery, setSearchQuery] = useState('');
   const [breedFilter, setBreedFilter] = useState('ALL');
+  const [tableCategoryFilter, setTableCategoryFilter] = useState<'ALL' | 'OFICIAL' | 'CAMADA' | 'EDICION_ESPECIAL' | 'GENOGRAMA'>('ALL');
+  const [countryFilter, setCountryFilter] = useState('ALL');
+  const [sourceTableFilter, setSourceTableFilter] = useState('ALL');
   const [selectedDog, setSelectedDog] = useState<DogRecord | null>(dogs[0] || null);
   const [searchSelectedDogIndex, setSearchSelectedDogIndex] = useState(0);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
@@ -370,7 +373,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   // Reset selected dog index when search or filter changes
   useEffect(() => {
     setSearchSelectedDogIndex(0);
-  }, [deferredSearchQuery, breedFilter]);
+  }, [deferredSearchQuery, breedFilter, tableCategoryFilter, countryFilter, sourceTableFilter]);
 
   // Sync selected dog once dogs load or when database is emptied
   useEffect(() => {
@@ -378,26 +381,33 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
       if (selectedDog !== null) setSelectedDog(null);
       return;
     }
-    if (!selectedDog || !dogs.some((d) => d.regNumber === selectedDog.regNumber)) {
+    if (!selectedDog || !allPedigreeDogs.some((d) => (d.storageKey || d.regNumber) === (selectedDog.storageKey || selectedDog.regNumber))) {
       setSelectedDog(dogs[0]);
     }
-  }, [dogs, selectedDog]);
+  }, [dogs, allPedigreeDogs, selectedDog]);
 
-  // Filtered Dogs calculation with smart prefix and microchip handling (memoized & deferred)
+  // Filtered Dogs calculation across ALL tables (Oficial, Camada, Edición Especial, Genograma) & ALL countries
   const filteredDogs = useMemo(() => {
     const raw = deferredSearchQuery.trim().toUpperCase();
-    if (!raw) {
-      return breedFilter === 'ALL' ? dogs : dogs.filter((dog) => dog.breed === breedFilter);
-    }
-
     const cleanAlnum = raw.replace(/[^A-Z0-9]/g, '');
     const digitsOnly = raw.replace(/\D/g, '');
     const strippedInbr = raw.replace(/^(INBR|REG|CHIP|ISO)[-_\s:]*/i, '').trim();
     const strippedInbrAlnum = strippedInbr.replace(/[^A-Z0-9]/g, '');
 
-    return dogs.filter((dog) => {
+    return allPedigreeDogs.filter((dog) => {
       const matchesBreed = breedFilter === 'ALL' || dog.breed === breedFilter;
       if (!matchesBreed) return false;
+
+      const dogCat = dog.tableCategory || (dog.isGenogramRef ? 'GENOGRAMA' : 'OFICIAL');
+      if (tableCategoryFilter !== 'ALL' && dogCat !== tableCategoryFilter) return false;
+
+      const dogCountry = (dog.country || 'México').trim();
+      if (countryFilter !== 'ALL' && dogCountry !== countryFilter) return false;
+
+      const dogSource = (dog.sourceTable || '').trim();
+      if (sourceTableFilter !== 'ALL' && dogSource !== sourceTableFilter) return false;
+
+      if (!raw) return true;
 
       const dReg = (dog.regNumber || '').toUpperCase().trim();
       const dRegAlnum = dReg.replace(/[^A-Z0-9]/g, '');
@@ -406,6 +416,8 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
       const dName = (dog.name || '').toUpperCase().trim();
       const dBreed = (dog.breed || '').toUpperCase().trim();
       const dOwner = (dog.owner || '').toUpperCase().trim();
+      const dSource = dogSource.toUpperCase();
+      const dCountry = dogCountry.toUpperCase();
 
       return (
         dName.includes(raw) ||
@@ -413,19 +425,42 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
         dChip.includes(raw) ||
         dBreed.includes(raw) ||
         dOwner.includes(raw) ||
+        dSource.includes(raw) ||
+        dCountry.includes(raw) ||
         (strippedInbr.length >= 2 && (dReg === strippedInbr || dReg.includes(strippedInbr))) ||
         (strippedInbrAlnum.length >= 3 && dRegAlnum.includes(strippedInbrAlnum)) ||
         (digitsOnly.length >= 5 && (dChipDigits === digitsOnly || dChipDigits.includes(digitsOnly))) ||
         (cleanAlnum.length >= 3 && (dRegAlnum.includes(cleanAlnum) || dChipDigits.includes(cleanAlnum)))
       );
     });
-  }, [dogs, deferredSearchQuery, breedFilter]);
+  }, [allPedigreeDogs, deferredSearchQuery, breedFilter, tableCategoryFilter, countryFilter, sourceTableFilter]);
 
-  // Extract unique breeds for filter (memoized)
+  // Extract unique breeds, countries, and source tables across ALL records
   const uniqueBreeds = useMemo(
-    () => Array.from(new Set(dogs.map((d) => d.breed))).filter(Boolean),
-    [dogs]
+    () => Array.from(new Set(allPedigreeDogs.map((d) => d.breed))).filter(Boolean).sort(),
+    [allPedigreeDogs]
   );
+
+  const uniqueCountries = useMemo(
+    () => Array.from(new Set(allPedigreeDogs.map((d) => (d.country || 'México').trim()))).filter(Boolean).sort(),
+    [allPedigreeDogs]
+  );
+
+  const uniqueSourceTables = useMemo(() => {
+    const counts = new Map<string, { name: string; category: string; country: string; count: number }>();
+    allPedigreeDogs.forEach((d) => {
+      const name = (d.sourceTable || (d.isGenogramRef ? 'Base Genograma' : 'Registros Oficiales')).trim();
+      const cat = d.tableCategory || (d.isGenogramRef ? 'GENOGRAMA' : 'OFICIAL');
+      const country = (d.country || 'México').trim();
+      const prev = counts.get(name);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        counts.set(name, { name, category: cat, country, count: 1 });
+      }
+    });
+    return Array.from(counts.values()).sort((a, b) => b.count - a.count);
+  }, [allPedigreeDogs]);
 
   // =========================================================================
   // 2. GENERADOR DE DOCUMENTOS (PDF / JPG) STATE
@@ -437,8 +472,8 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
 
   // 4-generation pedigree tree for the selected dog
   const pedigree = useMemo(
-    () => (selectedDog ? buildEightGenPedigree(selectedDog, dogs) : null),
-    [selectedDog, dogs]
+    () => (selectedDog ? buildEightGenPedigree(selectedDog, allPedigreeDogs) : null),
+    [selectedDog, allPedigreeDogs]
   );
 
   // Helper to copy text to clipboard
@@ -2098,21 +2133,51 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   </span>
                 </div>
 
+                {/* Table Breakdown by Saved Excel Name / Country */}
+                {uniqueSourceTables.length > 0 && (
+                  <div className="p-4 rounded-2xl bg-[#0B0B0D] border border-[#D4AF37]/30 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#FFE885] uppercase font-mono">
+                        Tablas Guardadas por Nombre y País ({uniqueSourceTables.length} tablas • {dogs.length} Oficiales + {genogramDogs.length} Genograma)
+                      </span>
+                      <span className="text-[11px] text-neutral-400">
+                        La búsqueda y el árbol genealógico consultan todas automáticamente
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {uniqueSourceTables.map((tb) => (
+                        <button
+                          key={tb.name}
+                          type="button"
+                          onClick={() => {
+                            setSourceTableFilter(tb.name);
+                            setActiveTab('search');
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#14120C] border border-[#D4AF37]/40 hover:border-[#FFE885] text-[11px] font-mono text-neutral-200 transition-colors cursor-pointer"
+                          title="Ver ejemplares de esta tabla en el Buscador"
+                        >
+                          <strong className="text-[#FFE885]">{tb.name}</strong> • {tb.country} ({tb.count})
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Table: Vista Rápida de Ejemplares en Memoria */}
                 <div className="p-5 rounded-2xl bg-[#0A0A0A] border border-neutral-800 space-y-4">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                       <h5 className="text-sm font-bold text-white font-serif-luxury">
-                        Ejemplares Cargados en la Base de Datos ({dogs.length} en total)
+                        Ejemplares Cargados en Todas las Tablas ({allPedigreeDogs.length} en total)
                       </h5>
                       <p className="text-xs text-neutral-400">
-                        Verifica aquí mismo los datos que has subido sin salirte del Panel Maestro.
+                        {dogs.length} oficiales + {genogramDogs.length} nodos de genograma guardados con su nombre de tabla y país.
                       </p>
                     </div>
 
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-mono text-[#FFE885] px-2.5 py-1 rounded-lg bg-neutral-900 border border-neutral-700">
-                        {dogs.length} Registros Activos
+                        {dogs.length} Oficiales • {genogramDogs.length} Genograma
                       </span>
                     </div>
                   </div>
@@ -2122,26 +2187,43 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       <thead className="bg-[#121212] text-neutral-400 font-mono uppercase tracking-wider sticky top-0 border-b border-neutral-800">
                         <tr>
                           <th className="py-2.5 px-3">#</th>
+                          <th className="py-2.5 px-3">Tabla / País</th>
                           <th className="py-2.5 px-3">N° Folio INBR</th>
                           <th className="py-2.5 px-3">Microchip</th>
                           <th className="py-2.5 px-3">Nombre del Ejemplar</th>
                           <th className="py-2.5 px-3">Raza</th>
                           <th className="py-2.5 px-3">Propietario / Criador</th>
-                          <th className="py-2.5 px-3">Estado</th>
+                          <th className="py-2.5 px-3">Tipo</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-neutral-800/60">
-                        {dogs.slice(0, 50).map((dog, idx) => (
-                          <tr key={idx} className="hover:bg-[#16130B] transition-colors">
+                        {allPedigreeDogs.slice(0, 50).map((dog, idx) => (
+                          <tr key={dog.storageKey || dog.regNumber || idx} className="hover:bg-[#16130B] transition-colors">
                             <td className="py-2.5 px-3 text-neutral-500 font-mono">{idx + 1}</td>
-                            <td className="py-2.5 px-3 font-mono font-bold text-[#FFE885]">{dog.regNumber}</td>
+                            <td className="py-2.5 px-3 font-mono text-[10px]">
+                              <span className="block font-bold text-[#FFE885] truncate max-w-[140px]">
+                                {dog.sourceTable || 'Registro Oficial'}
+                              </span>
+                              <span className="text-neutral-400">{dog.country || 'México'}</span>
+                            </td>
+                            <td className="py-2.5 px-3 font-mono font-bold text-[#FFE885]">
+                              {dog.regNumber || <span className="text-emerald-400 text-[10px]">SIN FOLIO</span>}
+                            </td>
                             <td className="py-2.5 px-3 font-mono text-neutral-400">{dog.microchip}</td>
                             <td className="py-2.5 px-3 font-bold text-white">{dog.name}</td>
                             <td className="py-2.5 px-3 text-neutral-300">{dog.breed} {dog.variety ? `(${dog.variety})` : ''}</td>
                             <td className="py-2.5 px-3 text-neutral-400 truncate max-w-[160px]">{dog.owner}</td>
                             <td className="py-2.5 px-3">
-                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-950/80 text-emerald-400 border border-emerald-800">
-                                OFICIAL ACTIVO
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                                dog.isGenogramRef
+                                  ? 'bg-emerald-950/80 text-emerald-300 border-emerald-700'
+                                  : dog.tableCategory === 'CAMADA'
+                                  ? 'bg-sky-950/80 text-sky-300 border-sky-700'
+                                  : dog.tableCategory === 'EDICION_ESPECIAL'
+                                  ? 'bg-purple-950/80 text-purple-300 border-purple-700'
+                                  : 'bg-emerald-950/80 text-emerald-400 border-emerald-800'
+                              }`}>
+                                {dog.tableCategory || (dog.isGenogramRef ? 'GENOGRAMA' : 'OFICIAL')}
                               </span>
                             </td>
                           </tr>
@@ -2149,9 +2231,9 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       </tbody>
                     </table>
                   </div>
-                  {dogs.length > 50 && (
+                  {allPedigreeDogs.length > 50 && (
                     <p className="text-[11px] text-neutral-500 italic text-center">
-                      Mostrando los primeros 50 registros de {dogs.length}. Usa la pestaña "Buscador" para explorar la totalidad con filtros avanzados.
+                      Mostrando los primeros 50 registros de {allPedigreeDogs.length}. Usa la pestaña "Buscador" para filtrar por tabla, país o categoría.
                     </p>
                   )}
                 </div>
@@ -2194,15 +2276,15 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   </div>
                 </div>
 
-                {/* Search Bar & Filter Controls */}
+                {/* Search Bar & Cross-Table / Country Filter Controls */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                  <div className="md:col-span-8 relative">
+                  <div className="md:col-span-12 relative">
                     <Search className="w-5 h-5 text-[#D4AF37] absolute left-4 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Buscar por Microchip, Folio Oficial, Nombre de Ejemplar o Propietario..."
+                      placeholder="Buscar en TODAS las tablas (Oficial, Camada, Edición Especial, Genograma y Países) por Nombre, Folio, Chip o Propietario..."
                       className="w-full pl-12 pr-10 py-3.5 rounded-xl bg-[#090909] border-2 border-[#D4AF37]/60 text-white font-mono text-xs sm:text-sm placeholder-neutral-500 focus:outline-none focus:border-[#FFE885] shadow-inner"
                     />
                     {searchQuery && (
@@ -2215,14 +2297,56 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     )}
                   </div>
 
-                  <div className="md:col-span-4 flex items-center gap-2">
+                  <div className="md:col-span-3">
+                    <select
+                      value={tableCategoryFilter}
+                      onChange={(e) => setTableCategoryFilter(e.target.value as any)}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#090909] border border-[#D4AF37]/50 text-white text-xs font-mono focus:outline-none focus:border-[#FFE885]"
+                    >
+                      <option value="ALL">Todas las Categorías ({allPedigreeDogs.length})</option>
+                      <option value="OFICIAL">Registros Oficiales</option>
+                      <option value="CAMADA">Camadas</option>
+                      <option value="EDICION_ESPECIAL">Edición Especial</option>
+                      <option value="GENOGRAMA">Genograma (Sin Folio)</option>
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-3">
+                    <select
+                      value={countryFilter}
+                      onChange={(e) => setCountryFilter(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#090909] border border-[#D4AF37]/50 text-white text-xs font-mono focus:outline-none focus:border-[#FFE885]"
+                    >
+                      <option value="ALL">Todos los Países ({uniqueCountries.length})</option>
+                      {uniqueCountries.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-3">
+                    <select
+                      value={sourceTableFilter}
+                      onChange={(e) => setSourceTableFilter(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#090909] border border-[#D4AF37]/50 text-white text-xs font-mono focus:outline-none focus:border-[#FFE885]"
+                    >
+                      <option value="ALL">Todas las Tablas Guardadas ({uniqueSourceTables.length})</option>
+                      {uniqueSourceTables.map((t) => (
+                        <option key={t.name} value={t.name}>
+                          {t.name} ({t.count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-3 flex items-center gap-2">
                     <Filter className="w-4 h-4 text-[#D4AF37] shrink-0" />
                     <select
                       value={breedFilter}
                       onChange={(e) => setBreedFilter(e.target.value)}
-                      className="w-full px-3 py-3.5 rounded-xl bg-[#090909] border-2 border-[#D4AF37]/60 text-white text-xs font-mono focus:outline-none focus:border-[#FFE885]"
+                      className="w-full px-3 py-2.5 rounded-xl bg-[#090909] border border-[#D4AF37]/50 text-white text-xs font-mono focus:outline-none focus:border-[#FFE885]"
                     >
-                      <option value="ALL">Todas las Razas ({dogs.length})</option>
+                      <option value="ALL">Todas las Razas ({allPedigreeDogs.length})</option>
                       {uniqueBreeds.map((b) => (
                         <option key={b} value={b}>{b}</option>
                       ))}
@@ -2415,10 +2539,11 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      if (editingDogReg === activeSearchDog.regNumber) {
+                                      const targetEditKey = activeSearchDog.storageKey || activeSearchDog.regNumber;
+                                      if (editingDogReg === targetEditKey) {
                                         setEditingDogReg(null);
                                       } else {
-                                        setEditingDogReg(activeSearchDog.regNumber);
+                                        setEditingDogReg(targetEditKey);
                                         setEditDogDraft({
                                           regNumber: activeSearchDog.regNumber || '',
                                           name: activeSearchDog.name || '',
@@ -2435,15 +2560,16 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                     className="flex items-center gap-2 px-4 py-3 rounded-xl bg-[#221A0E] border border-[#D4AF37] text-[#FFE885] hover:bg-[#332714] font-bold text-xs sm:text-sm transition-all shadow cursor-pointer"
                                   >
                                     <Edit3 className="w-4 h-4 text-[#D4AF37]" />
-                                    <span>{editingDogReg === activeSearchDog.regNumber ? 'Cancelar Edición' : 'Editar Datos'}</span>
+                                    <span>{editingDogReg === (activeSearchDog.storageKey || activeSearchDog.regNumber) ? 'Cancelar Edición' : 'Editar Datos'}</span>
                                   </button>
 
                                   <button
                                     type="button"
                                     onClick={async () => {
-                                      const res = await deleteDogRecord(activeSearchDog.regNumber);
+                                      const targetKey = activeSearchDog.storageKey || activeSearchDog.regNumber;
+                                      const res = await deleteDogRecord(targetKey);
                                       if (res.success) {
-                                        setDogActionMessage(`Registro ${activeSearchDog.regNumber} eliminado de Supabase.`);
+                                        setDogActionMessage(`Registro ${activeSearchDog.regNumber || activeSearchDog.name} eliminado de Supabase.`);
                                         setEditingDogReg(null);
                                         setTimeout(() => setDogActionMessage(null), 4000);
                                       } else {
@@ -2465,10 +2591,10 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               </div>
                             )}
 
-                            {isMasterUser && editingDogReg === activeSearchDog.regNumber && (
+                            {isMasterUser && editingDogReg === (activeSearchDog.storageKey || activeSearchDog.regNumber) && (
                               <div className="p-4 rounded-2xl bg-[#15120A] border-2 border-[#D4AF37] space-y-3 text-left">
                                 <h5 className="text-xs font-black uppercase text-[#FFE885] font-mono">
-                                  Corregir Registro {activeSearchDog.regNumber} en Supabase:
+                                  Corregir Registro {activeSearchDog.regNumber || activeSearchDog.name} en Supabase:
                                 </h5>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                                   <div>
@@ -2562,10 +2688,11 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                     disabled={isSavingDogEdit}
                                     onClick={async () => {
                                       setIsSavingDogEdit(true);
-                                      const res = await updateDogRecord(activeSearchDog.regNumber, editDogDraft);
+                                      const targetKey = activeSearchDog.storageKey || activeSearchDog.regNumber;
+                                      const res = await updateDogRecord(targetKey, editDogDraft);
                                       setIsSavingDogEdit(false);
                                       if (res.success) {
-                                        setDogActionMessage(`¡Cambios guardados en Supabase para ${activeSearchDog.regNumber}!`);
+                                        setDogActionMessage(`¡Cambios guardados en Supabase para ${activeSearchDog.regNumber || activeSearchDog.name}!`);
                                         setEditingDogReg(null);
                                         setTimeout(() => setDogActionMessage(null), 4000);
                                       } else {
@@ -2598,16 +2725,18 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 </span>
                                 <div className="flex items-center justify-between mt-1 p-2 rounded-xl bg-black border border-[#D4AF37]/50">
                                   <strong className="text-sm sm:text-base text-[#FFE885] font-black tracking-wide">
-                                    {activeSearchDog.regNumber}
+                                    {activeSearchDog.regNumber || 'SIN FOLIO (GENOGRAMA)'}
                                   </strong>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyText(activeSearchDog.regNumber, 'Folio copiado')}
-                                    className="p-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white transition-all"
-                                    title="Copiar Folio"
-                                  >
-                                    <Copy className="w-3.5 h-3.5" />
-                                  </button>
+                                  {activeSearchDog.regNumber && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyText(activeSearchDog.regNumber, 'Folio copiado')}
+                                      className="p-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white transition-all"
+                                      title="Copiar Folio"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
 
@@ -2631,9 +2760,9 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               </div>
 
                               <div className="pt-1 flex items-center justify-between text-xs">
-                                <span className="text-neutral-400">Estado en Base de Datos:</span>
+                                <span className="text-neutral-400">Tabla / Categoría:</span>
                                 <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-700 font-bold">
-                                  {activeSearchDog.status || 'ACTIVO Y VALIDADO'}
+                                  {activeSearchDog.sourceTable || activeSearchDog.tableCategory || 'ACTIVO Y VALIDADO'}
                                 </span>
                               </div>
                             </div>

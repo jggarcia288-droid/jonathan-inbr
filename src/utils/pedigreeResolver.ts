@@ -51,9 +51,17 @@ export function normalizePedigreeAlnum(val?: string | null): string {
     .toUpperCase();
 }
 
+export function getRecordKey(d?: DogRecord | null): string {
+  if (!d) return '';
+  return (
+    normalizePedigreeAlnum(d.storageKey || d.regNumber) ||
+    normalizePedigreeAlnum(d.name)
+  );
+}
+
 export function isSyntheticRegFallback(val?: string | null): boolean {
   const n = normalizePedigreeText(val);
-  return /^REG-/.test(n);
+  return /^(REG-|GENOREF-|INBR-TMP-|INBR-EXCEL-|SIN-FOLIO-)/.test(n);
 }
 
 export function isPlaceholderAncestor(val?: string | null): boolean {
@@ -126,9 +134,10 @@ function ancestorCandidateScore(
 ): number {
   let score = 0;
   if (!isCamadaPuppyRecord(candidate)) score += 25;
+  if (!candidate.isGenogramRef) score += 18;
 
   const regUpper = normalizePedigreeText(candidate.regNumber);
-  if (!regUpper.startsWith('INBR-EXCEL-')) score += 5;
+  if (!/^(INBR-EXCEL-|INBR-TMP-|GENOREF-|SIN-FOLIO-)/.test(regUpper)) score += 10;
 
   if (expectedSide) {
     const g = (candidate.gender || '').toUpperCase();
@@ -234,10 +243,10 @@ export function createAncestorLookup(allDogs: DogRecord[]) {
     const { base: baseNoParen, paren } = extractParenContent(regOrName);
 
     const isAllowed = (cand: DogRecord): boolean => {
-      const candRegAlnum = normalizePedigreeAlnum(cand.regNumber);
-      if (!candRegAlnum) return false;
-      if (visitedAlnum && visitedAlnum.has(candRegAlnum)) return false;
-      if (childDog && candRegAlnum === normalizePedigreeAlnum(childDog.regNumber)) return false;
+      const candKey = getRecordKey(cand);
+      if (!candKey) return false;
+      if (visitedAlnum && visitedAlnum.has(candKey)) return false;
+      if (childDog && candKey === getRecordKey(childDog)) return false;
       return true;
     };
 
@@ -335,13 +344,16 @@ function emptyPedigreeNode(): PedigreeNode {
 export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): EightGenPedigree {
   const { findAncestor, hasReg } = createAncestorLookup(allDogs);
   const rootVisited = new Set<string>();
+  const rootKey = getRecordKey(dog);
   const rootReg = normalizePedigreeAlnum(dog.regNumber);
-  if (rootReg) rootVisited.add(rootReg);
+  if (rootKey) rootVisited.add(rootKey);
 
   const safeDisplayReg = (reg?: string | null): string => {
     if (!reg || isPlaceholderAncestor(reg)) return '';
     const trimmed = reg.trim();
-    if (isSyntheticRegFallback(trimmed) && !hasReg(trimmed)) return '';
+    const upper = normalizePedigreeText(trimmed);
+    if (/^(GENOREF-|INBR-TMP-|INBR-EXCEL-|SIN-FOLIO-)/.test(upper)) return '';
+    if (/^REG-/.test(upper) && !hasReg(trimmed)) return '';
     return trimmed;
   };
 
@@ -350,13 +362,15 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
   const sireObj =
     findAncestor(safeDisplayReg(dog.sireReg) || undefined, dog, rootVisited, 'sire') ||
     findAncestor(dog.sire, dog, rootVisited, 'sire');
-  if (sireObj?.regNumber) sireVisited.add(normalizePedigreeAlnum(sireObj.regNumber));
+  const sireKey = getRecordKey(sireObj);
+  if (sireKey) sireVisited.add(sireKey);
 
   const damVisited = new Set(rootVisited);
   const damObj =
     findAncestor(safeDisplayReg(dog.damReg) || undefined, dog, rootVisited, 'dam') ||
     findAncestor(dog.dam, dog, rootVisited, 'dam');
-  if (damObj?.regNumber) damVisited.add(normalizePedigreeAlnum(damObj.regNumber));
+  const damKey = getRecordKey(damObj);
+  if (damKey) damVisited.add(damKey);
 
   const explicitSireName = !isPlaceholderAncestor(dog.sire) ? dog.sire!.trim() : '';
   const explicitDamName = !isPlaceholderAncestor(dog.dam) ? dog.dam!.trim() : '';
@@ -374,7 +388,7 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
 
   const sire: PedigreeNode = {
     name: sireObj?.name || explicitSireName || genogramSire?.name || 'SIN REGISTRO',
-    regNumber: sireObj?.regNumber || explicitSireReg || safeDisplayReg(genogramSire?.reg) || '—',
+    regNumber: safeDisplayReg(sireObj?.regNumber) || explicitSireReg || safeDisplayReg(genogramSire?.reg) || '—',
     color: sireObj?.color || 'Por registrar',
     breed: sireObj?.breed || dog.breed,
     titles: sireObj?.titles || genogramSire?.titles || [],
@@ -383,7 +397,7 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
 
   const dam: PedigreeNode = {
     name: damObj?.name || explicitDamName || genogramDam?.name || 'SIN REGISTRO',
-    regNumber: damObj?.regNumber || explicitDamReg || safeDisplayReg(genogramDam?.reg) || '—',
+    regNumber: safeDisplayReg(damObj?.regNumber) || explicitDamReg || safeDisplayReg(genogramDam?.reg) || '—',
     color: damObj?.color || 'Por registrar',
     breed: damObj?.breed || dog.breed,
     titles: damObj?.titles || genogramDam?.titles || [],
@@ -415,8 +429,9 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
         findAncestor(curatedName, childObj, branchVisited, side);
     }
 
-    if (found?.regNumber) {
-      nextVisited.add(normalizePedigreeAlnum(found.regNumber));
+    const foundKey = getRecordKey(found);
+    if (foundKey) {
+      nextVisited.add(foundKey);
     }
 
     const rawFallbackName = !isPlaceholderAncestor(refName)
@@ -445,7 +460,7 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
       nextVisited,
       node: {
         name: found?.name || fallbackName || 'SIN REGISTRO',
-        regNumber: found?.regNumber || fallbackReg || '—',
+        regNumber: safeDisplayReg(found?.regNumber) || fallbackReg || '—',
         color: found?.color || (parenIsColor ? fallbackParen : 'Por registrar'),
         breed: found?.breed || childObj?.breed || dog.breed,
         titles: found?.titles || [],
@@ -513,6 +528,52 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
     g7,
     g8,
   };
+}
+
+export function findDirectDescendants(dog: DogRecord, allDogs: DogRecord[]): DogRecord[] {
+  const selfKey = getRecordKey(dog);
+  const selfRegAlnum = normalizePedigreeAlnum(dog.regNumber);
+  const selfNameNorm = normalizePedigreeText(dog.name);
+  const selfNameAlnum = normalizePedigreeAlnum(dog.name);
+  if (!selfRegAlnum && !selfNameNorm) return [];
+
+  const seen = new Set<string>();
+  const out: DogRecord[] = [];
+
+  for (const cand of allDogs) {
+    if (!cand) continue;
+    const candKey = getRecordKey(cand);
+    if (!candKey || candKey === selfKey || seen.has(candKey)) continue;
+
+    const sRegAlnum = normalizePedigreeAlnum(cand.sireReg);
+    const dRegAlnum = normalizePedigreeAlnum(cand.damReg);
+    const sNameNorm = normalizePedigreeText(cand.sire);
+    const sNameAlnum = normalizePedigreeAlnum(cand.sire);
+    const dNameNorm = normalizePedigreeText(cand.dam);
+    const dNameAlnum = normalizePedigreeAlnum(cand.dam);
+
+    const regMatched = Boolean(
+      selfRegAlnum &&
+        selfRegAlnum.length >= 4 &&
+        ((sRegAlnum && sRegAlnum === selfRegAlnum) || (dRegAlnum && dRegAlnum === selfRegAlnum))
+    );
+
+    const nameMatched = Boolean(
+      selfNameNorm &&
+        !isPlaceholderAncestor(selfNameNorm) &&
+        ((sNameNorm && sNameNorm === selfNameNorm) ||
+          (dNameNorm && dNameNorm === selfNameNorm) ||
+          (selfNameAlnum.length >= 4 && ((sNameAlnum && sNameAlnum === selfNameAlnum) || (dNameAlnum && dNameAlnum === selfNameAlnum)))) &&
+        (!dog.breed || !cand.breed || breedsCompatible(dog.breed, cand.breed))
+    );
+
+    if (regMatched || nameMatched) {
+      seen.add(candKey);
+      out.push(cand);
+    }
+  }
+
+  return out;
 }
 
 // Backward compatibility helper

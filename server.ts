@@ -422,7 +422,7 @@ async function startServer() {
           propietario_nombre: r.propietario_nombre ? String(r.propietario_nombre).trim() : null,
           fotos: Array.isArray(r.fotos) ? r.fotos : null,
           estado: r.estado || 'APROBADO',
-          tipo_registro: r.tipo_registro || 'EXCEL_IMPORT',
+          tipo_registro: r.tipo_registro === 'GENOGRAMA_REF' ? 'GENOGRAMA_REF' : (r.tipo_registro || 'EXCEL_IMPORT'),
           paquete_vendido: r.paquete_vendido ? String(r.paquete_vendido) : null,
         }));
 
@@ -455,7 +455,9 @@ async function startServer() {
 
       const { count } = await supabaseAdmin
         .from('perros')
-        .select('numero_registro', { count: 'exact', head: true });
+        .select('numero_registro', { count: 'exact', head: true })
+        .neq('tipo_registro', 'GENOGRAMA_REF')
+        .not('numero_registro', 'ilike', 'GENOREF-%');
 
       res.json({
         success: savedCount > 0,
@@ -466,6 +468,31 @@ async function startServer() {
     } catch (err: any) {
       console.error('[Server Registry] Excepción en batch-upsert:', err);
       res.status(500).json({ success: false, savedCount: 0, errorMessage: err?.message || 'Error guardando registros' });
+    }
+  });
+
+  // Cleanup legacy auto-generated INBR-TMP-* and INBR-EXCEL-* ghost rows without touching real folios
+  app.post('/api/registry/cleanup-temp-folios', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const { data: deletedRows, error } = await supabaseAdmin
+        .from('perros')
+        .delete()
+        .or('numero_registro.ilike.INBR-TMP-%,numero_registro.ilike.INBR-EXCEL-%')
+        .select('numero_registro');
+
+      if (error) {
+        res.status(500).json({ success: false, deletedCount: 0, error: error.message });
+        return;
+      }
+
+      res.json({
+        success: true,
+        deletedCount: Array.isArray(deletedRows) ? deletedRows.length : 0,
+      });
+    } catch (err: any) {
+      console.error('[Server Registry] Excepción en cleanup-temp-folios:', err);
+      res.status(500).json({ success: false, deletedCount: 0, error: err?.message || 'Error limpiando folios temporales' });
     }
   });
 

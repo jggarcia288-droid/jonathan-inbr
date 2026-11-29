@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { BREEDERS_DIRECTORY, DogRecord } from '../data/registryData';
 import { supabase, SupabasePerro, searchDogInSupabase as libSearchDog } from '../lib/supabase';
 import { getBreedImageByIdOrName, isLegacyStockUrl, resolveOfficialBreed } from '../utils/breedImages';
@@ -7,6 +7,8 @@ export { supabase };
 
 export interface RegistryContextType {
   dogs: DogRecord[];
+  genogramDogs: DogRecord[];
+  allPedigreeDogs: DogRecord[];
   breeders: typeof BREEDERS_DIRECTORY;
   isLoadingSupabase: boolean;
   supabaseConnected: boolean;
@@ -15,9 +17,10 @@ export interface RegistryContextType {
   addBreedersFromExcel: (newBreeders: any[]) => { count: number };
   updateDogRecord: (regNumber: string, patch: Partial<DogRecord>) => Promise<{ success: boolean; error?: string }>;
   deleteDogRecord: (regNumber: string) => Promise<{ success: boolean; error?: string }>;
+  cleanupTempFolios: () => Promise<{ success: boolean; deletedCount?: number; error?: string }>;
   clearAllDogs: () => Promise<{ success: boolean; error?: string }>;
   resetToDefaults: () => void;
-  findDogByQuery: (query: string) => DogRecord | undefined;
+  findDogByQuery: (query: string, options?: { includeGenogramRefs?: boolean }) => DogRecord | undefined;
   searchDogOnlineAndOffline: (query: string) => Promise<DogRecord | undefined>;
   crossReferenceDog: (dog: DogRecord) => DogRecord;
   totalCustomRecords: number;
@@ -57,6 +60,39 @@ function toStrictIsoDate(val?: string | null): string | null {
   return null;
 }
 
+function deterministicGenogramKey(d: Partial<DogRecord>): string {
+  const seed = [
+    normalizePedigreeText(d.name),
+    normalizePedigreeText(d.sire),
+    normalizePedigreeText(d.dam),
+    normalizePedigreeText(d.breed),
+    normalizePedigreeText(d.color),
+    normalizePedigreeText(d.country),
+  ].join('|');
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const hex = (hash >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  let hash2 = 5381;
+  for (let i = 0; i < seed.length; i++) {
+    hash2 = (Math.imul(hash2, 33) ^ seed.charCodeAt(i)) >>> 0;
+  }
+  const hex2 = hash2.toString(16).toUpperCase().padStart(8, '0').slice(0, 4);
+  return `GENOREF-${hex}${hex2}`;
+}
+
+function getDogStorageMapKey(d: Partial<DogRecord>): string {
+  const rawKey = (d.storageKey || d.regNumber || '').replace(/\*/g, '').trim();
+  const alnum = normalizePedigreeAlnum(rawKey);
+  if (alnum) return alnum;
+  if (d.isGenogramRef) {
+    return normalizePedigreeAlnum(deterministicGenogramKey(d));
+  }
+  return '';
+}
+
 interface PerroMetadataJson {
   variety?: string;
   breeder?: string;
@@ -66,7 +102,12 @@ interface PerroMetadataJson {
   points?: number;
   titles?: string[];
   dobRaw?: string;
+  isGenogramRef?: boolean;
+  displayReg?: string;
+  sourceTable?: string;
+  tableCategory?: 'OFICIAL' | 'CAMADA' | 'EDICION_ESPECIAL' | 'GENOGRAMA';
   extraFields?: Record<string, string>;
+  genogram?: DogRecord['genogram'];
 }
 
 function parsePerroMetadata(raw?: string | null): PerroMetadataJson {
@@ -91,7 +132,12 @@ function serializePerroMetadata(d: Partial<DogRecord>): string {
     points: typeof d.points === 'number' && Number.isFinite(d.points) ? d.points : undefined,
     titles: Array.isArray(d.titles) && d.titles.length > 0 ? d.titles : undefined,
     dobRaw: d.dob && !toStrictIsoDate(d.dob) && d.dob !== 'SIN FECHA' ? d.dob : undefined,
+    isGenogramRef: d.isGenogramRef ? true : undefined,
+    displayReg: d.isGenogramRef && d.regNumber ? d.regNumber : undefined,
+    sourceTable: d.sourceTable || undefined,
+    tableCategory: d.tableCategory || undefined,
     extraFields: d.extraFields && Object.keys(d.extraFields).length > 0 ? d.extraFields : undefined,
+    genogram: d.genogram,
   };
   return JSON.stringify(payload);
 }
@@ -99,6 +145,7 @@ function serializePerroMetadata(d: Partial<DogRecord>): string {
 function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
   const score = (d: DogRecord) => {
     let s = 0;
+    if (!d.isGenogramRef) s += 12;
     if (hasRealMicrochip(d.microchip)) s += 10;
     if (!isPlaceholderAncestor(d.sire)) s += 4;
     if (!isPlaceholderAncestor(d.dam)) s += 4;
@@ -121,6 +168,8 @@ function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
     owner: primary.owner && primary.owner !== 'Criadero Oficial INBR' ? primary.owner : secondary.owner,
     breeder: primary.breeder && primary.breeder !== 'Criadero Oficial INBR' ? primary.breeder : secondary.breeder,
     country: primary.country || secondary.country,
+    sourceTable: primary.sourceTable || secondary.sourceTable,
+    tableCategory: primary.tableCategory || secondary.tableCategory,
     color: primary.color && primary.color !== 'Estándar Oficial' && primary.color !== 'SIN ESPECIFICAR' ? primary.color : secondary.color,
     points: primary.points > 0 ? primary.points : secondary.points,
     titles: primary.titles && primary.titles.length > 0 ? primary.titles : secondary.titles,
@@ -132,22 +181,32 @@ function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
 // Helper to convert a Supabase 'perros' row into the application's DogRecord format
 export function mapSupabaseToDogRecord(p: SupabasePerro): DogRecord {
   const isFemale = p.sexo?.toUpperCase().includes('HEMBRA') || p.sexo?.toUpperCase() === 'F';
-  const regTrimmed = (p.numero_registro || '').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
-  const resolvedBreed = resolveOfficialBreed(regTrimmed, p.raza);
+  const rawStorageReg = (p.numero_registro || '').replace(/\*/g, '').replace(/\s+/g, ' ').trim();
+  const meta = parsePerroMetadata(p.paquete_vendido);
+  const isGenogramRef =
+    Boolean(meta.isGenogramRef) ||
+    (p.tipo_registro || '').toUpperCase() === 'GENOGRAMA_REF' ||
+    /^GENOREF-/i.test(rawStorageReg);
+
+  const regTrimmed = isGenogramRef
+    ? (meta.displayReg || (/^GENOREF-/i.test(rawStorageReg) ? '' : rawStorageReg))
+    : rawStorageReg;
+
+  const resolvedBreed = resolveOfficialBreed(regTrimmed || rawStorageReg, p.raza);
   const storedPhoto = Array.isArray(p.fotos) && p.fotos.length > 0 ? p.fotos[0] : '';
   const photo = storedPhoto && !isLegacyStockUrl(storedPhoto)
     ? storedPhoto
-    : getBreedImageByIdOrName(resolvedBreed, regTrimmed);
-
-  const meta = parsePerroMetadata(p.paquete_vendido);
+    : getBreedImageByIdOrName(resolvedBreed, regTrimmed || rawStorageReg);
 
   const rawSire = (p.id_padre || '').replace(/\s+/g, ' ').trim();
   const rawDam = (p.id_madre || '').replace(/\s+/g, ' ').trim();
   const sireName = !isPlaceholderAncestor(rawSire) ? rawSire : 'SIN REGISTRO';
   const damName = !isPlaceholderAncestor(rawDam) ? rawDam : 'SIN REGISTRO';
 
-  const isCamada = /^(?:CA|CU|CPR|CGTB|CKM|CTRI|SBCC|C)\d/i.test(regTrimmed) || 
-                  (p.tipo_registro && p.tipo_registro.toUpperCase().includes('CAMADA'));
+  const isCamada =
+    !isGenogramRef &&
+    (/^(?:CA|CU|CPR|CGTB|CKM|CTRI|SBCC|C)\d/i.test(regTrimmed) ||
+      Boolean(p.tipo_registro && p.tipo_registro.toUpperCase().includes('CAMADA')));
 
   // Relational distinction: Resolving conflict where puppy was erroneously named after sire
   let resolvedName = (p.nombre || 'EJEMPLAR INBR').replace(/\s+/g, ' ').trim();
@@ -200,26 +259,65 @@ export function mapSupabaseToDogRecord(p: SupabasePerro): DogRecord {
       ? p.chip.trim()
       : 'SIN MICROCHIP';
 
+  const resolvedCountry = meta.country || 'México';
+  const isSpecialEdition =
+    !isGenogramRef &&
+    (meta.tableCategory === 'EDICION_ESPECIAL' ||
+      Boolean(p.tipo_registro && p.tipo_registro.toUpperCase().includes('ESPECIAL')) ||
+      /(edicion\s*especial|special\s*edition|ed\.?\s*esp)/i.test(meta.sourceTable || ''));
+  const resolvedTableCategory: DogRecord['tableCategory'] = isGenogramRef
+    ? 'GENOGRAMA'
+    : isSpecialEdition
+    ? 'EDICION_ESPECIAL'
+    : isCamada || meta.tableCategory === 'CAMADA'
+    ? 'CAMADA'
+    : 'OFICIAL';
+  const resolvedSourceTable =
+    meta.sourceTable ||
+    (resolvedTableCategory === 'GENOGRAMA'
+      ? `Genograma ${resolvedCountry}`
+      : resolvedTableCategory === 'CAMADA'
+      ? `Camada ${resolvedCountry}`
+      : resolvedTableCategory === 'EDICION_ESPECIAL'
+      ? `Edición Especial ${resolvedCountry}`
+      : `Registros ${resolvedCountry}`);
+
   const resolvedDob = p.fecha_nac || meta.dobRaw || 'SIN FECHA';
   const resolvedTitles =
     Array.isArray(meta.titles) && meta.titles.length > 0
       ? meta.titles
+      : isGenogramRef
+      ? ['REFERENCIA GENOGRAMA']
+      : resolvedTableCategory === 'EDICION_ESPECIAL'
+      ? ['EDICIÓN ESPECIAL INBR']
       : isCamada
       ? ['REGISTRO DE CAMADA']
       : ['REGISTRO OFICIAL'];
 
   return {
     regNumber: regTrimmed,
+    storageKey: rawStorageReg,
+    isGenogramRef,
+    sourceTable: resolvedSourceTable,
+    tableCategory: resolvedTableCategory,
     microchip: cleanChip,
     name: resolvedName,
     breed: resolvedBreed,
-    variety: meta.variety || (isCamada ? 'Camada Registrada' : 'Standard'),
+    variety:
+      meta.variety ||
+      (isGenogramRef
+        ? 'Base Genograma'
+        : resolvedTableCategory === 'EDICION_ESPECIAL'
+        ? 'Edición Especial'
+        : isCamada
+        ? 'Camada Registrada'
+        : 'Standard'),
     gender: isFemale ? 'Hembra' : 'Macho',
     dob: resolvedDob,
     color: p.color && p.color.toUpperCase() !== 'XXX' ? p.color : 'Estándar Oficial',
     owner: resolvedOwner,
     breeder: meta.breeder || resolvedOwner || 'Criadero Registrado INBR',
-    country: meta.country || 'México',
+    country: resolvedCountry,
     sire: sireName,
     sireReg: cleanSireReg,
     dam: damName,
@@ -229,6 +327,7 @@ export function mapSupabaseToDogRecord(p: SupabasePerro): DogRecord {
     imageUrl: photo,
     status: 'ACTIVE_VALIDATED' as any,
     extraFields: meta.extraFields,
+    genogram: meta.genogram,
   };
 }
 
@@ -240,11 +339,12 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [supabaseConnected, setSupabaseConnected] = useState<boolean>(true);
   const [supabaseTotalCount, setSupabaseTotalCount] = useState<number>(0);
 
-  const [dogs, setDogs] = useState<DogRecord[]>(() => {
+  const [allRecords, setAllRecords] = useState<DogRecord[]>(() => {
     const map = new Map<string, DogRecord>();
     const upsertIntoMap = (d: DogRecord) => {
-      if (!d || !d.regNumber) return;
-      const key = normalizePedigreeAlnum(d.regNumber) || d.regNumber.toUpperCase().trim();
+      if (!d) return;
+      const key = getDogStorageMapKey(d);
+      if (!key) return;
       const existing = map.get(key);
       map.set(key, existing ? mergeDogRecords(existing, d) : d);
     };
@@ -267,6 +367,10 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     return Array.from(map.values());
   });
+
+  const dogs = useMemo(() => allRecords.filter((d) => !d.isGenogramRef), [allRecords]);
+  const genogramDogs = useMemo(() => allRecords.filter((d) => Boolean(d.isGenogramRef)), [allRecords]);
+  const allPedigreeDogs = allRecords;
 
   const [breeders, setBreeders] = useState<typeof BREEDERS_DIRECTORY>(() => {
     if (typeof window !== 'undefined') {
@@ -327,16 +431,18 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         const mappedRecords = allFetchedDogs.map(mapSupabaseToDogRecord);
         const map = new Map<string, DogRecord>();
         const upsertIntoMap = (d: DogRecord) => {
-          if (!d || !d.regNumber) return;
-          const key = normalizePedigreeAlnum(d.regNumber) || d.regNumber.toUpperCase().trim();
+          if (!d) return;
+          const key = getDogStorageMapKey(d);
+          if (!key) return;
           const existing = map.get(key);
           map.set(key, existing ? mergeDogRecords(existing, d) : d);
         };
 
         mappedRecords.forEach(upsertIntoMap);
         const merged = Array.from(map.values());
+        const officialCount = merged.filter((d) => !d.isGenogramRef).length;
 
-        setDogs(merged);
+        setAllRecords(merged);
         if (typeof window !== 'undefined') {
           try {
             if (merged.length > 0) {
@@ -347,7 +453,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           } catch {}
         }
         setSupabaseConnected(true);
-        setSupabaseTotalCount(allFetchedDogs.length);
+        setSupabaseTotalCount(officialCount);
       }
     } catch (err) {
       console.warn('Error refreshing from Supabase:', err);
@@ -369,8 +475,8 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             const oldReg = (payload.old as any)?.numero_registro;
             if (oldReg) {
               const oldAlnum = normalizePedigreeAlnum(oldReg);
-              setDogs((prevDogs) =>
-                prevDogs.filter((d) => normalizePedigreeAlnum(d.regNumber) !== oldAlnum)
+              setAllRecords((prevDogs) =>
+                prevDogs.filter((d) => getDogStorageMapKey(d) !== oldAlnum && normalizePedigreeAlnum(d.regNumber) !== oldAlnum)
               );
             } else {
               refreshFromSupabase();
@@ -379,10 +485,11 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
           if (payload.new) {
             const mapped = mapSupabaseToDogRecord(payload.new as SupabasePerro);
-            setDogs((prevDogs) => {
+            setAllRecords((prevDogs) => {
               const map = new Map<string, DogRecord>();
               const upsertIntoMap = (d: DogRecord) => {
-                const key = normalizePedigreeAlnum(d.regNumber) || d.regNumber.toUpperCase().trim();
+                const key = getDogStorageMapKey(d);
+                if (!key) return;
                 const existing = map.get(key);
                 map.set(key, existing ? mergeDogRecords(existing, d) : d);
               };
@@ -404,14 +511,14 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     if (typeof window !== 'undefined') {
       try {
-        if (dogs.length > 0) {
-          localStorage.setItem(LOCAL_STORAGE_DOGS_KEY, JSON.stringify(dogs));
+        if (allRecords.length > 0) {
+          localStorage.setItem(LOCAL_STORAGE_DOGS_KEY, JSON.stringify(allRecords));
         } else {
           localStorage.removeItem(LOCAL_STORAGE_DOGS_KEY);
         }
       } catch (e) {}
     }
-  }, [dogs]);
+  }, [allRecords]);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -422,19 +529,26 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [breeders]);
 
   const addDogsFromExcel = async (newDogs: DogRecord[]) => {
-    let addedCount = 0;
-    const incomingCleaned = newDogs.filter((d) => d && d.regNumber);
-    addedCount = incomingCleaned.length;
+    const incomingCleaned = newDogs
+      .filter((d) => d && (d.regNumber || d.isGenogramRef))
+      .map((d) => {
+        if (d.isGenogramRef) {
+          const storageKey = (d.storageKey || '').trim() || deterministicGenogramKey(d);
+          return { ...d, isGenogramRef: true, storageKey };
+        }
+        return d;
+      });
+    const addedCount = incomingCleaned.length;
 
-    setDogs((prevDogs) => {
+    setAllRecords((prevDogs) => {
       const map = new Map<string, DogRecord>();
       prevDogs.forEach((d) => {
-        if (d?.regNumber) {
-          map.set(normalizePedigreeAlnum(d.regNumber) || d.regNumber.toUpperCase().trim(), d);
-        }
+        const key = getDogStorageMapKey(d);
+        if (key) map.set(key, d);
       });
       incomingCleaned.forEach((d) => {
-        const key = normalizePedigreeAlnum(d.regNumber) || d.regNumber.toUpperCase().trim();
+        const key = getDogStorageMapKey(d);
+        if (!key) return;
         const existing = map.get(key);
         map.set(key, existing ? mergeDogRecords(existing, d) : d);
       });
@@ -445,6 +559,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const realChipFolioPairs = incomingCleaned
       .filter(
         (d) =>
+          !d.isGenogramRef &&
           d.regNumber &&
           !d.regNumber.toUpperCase().startsWith('INBR-EXCEL-') &&
           hasRealMicrochip(d.microchip)
@@ -468,7 +583,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (regsToDelete.length > 0) {
             await supabase.from('perros').delete().in('numero_registro', regsToDelete);
             const deleteSet = new Set(regsToDelete.map((r: string) => normalizePedigreeAlnum(r)));
-            setDogs((prev) => prev.filter((d) => !deleteSet.has(normalizePedigreeAlnum(d.regNumber))));
+            setAllRecords((prev) => prev.filter((d) => !deleteSet.has(getDogStorageMapKey(d))));
           }
         }
       } catch (cleanupErr) {
@@ -478,12 +593,24 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const dedupedRecordsMap = new Map<string, any>();
     incomingCleaned.forEach((d) => {
-      const cleanReg = (d.regNumber || '').replace(/\*/g, '').trim().toUpperCase();
-      if (!cleanReg) return;
+      const isGeno = Boolean(d.isGenogramRef);
+      const dbStorageReg = isGeno
+        ? (d.storageKey || deterministicGenogramKey(d)).replace(/\*/g, '').trim().toUpperCase()
+        : (d.regNumber || '').replace(/\*/g, '').trim().toUpperCase();
+      if (!dbStorageReg) return;
+
+      const dbTipoRegistro = isGeno
+        ? 'GENOGRAMA_REF'
+        : d.tableCategory === 'CAMADA'
+        ? 'CAMADA'
+        : d.tableCategory === 'EDICION_ESPECIAL'
+        ? 'EDICION_ESPECIAL'
+        : 'EXCEL_IMPORT';
+
       const incoming = {
-        numero_registro: cleanReg,
-        nombre: (d.name || `EJEMPLAR ${cleanReg}`).trim().toUpperCase(),
-        raza: resolveOfficialBreed(cleanReg, d.breed),
+        numero_registro: dbStorageReg,
+        nombre: (d.name || (isGeno ? 'ANCESTRO GENOGRAMA' : `EJEMPLAR ${dbStorageReg}`)).trim().toUpperCase(),
+        raza: resolveOfficialBreed(isGeno ? d.regNumber || '' : dbStorageReg, d.breed),
         sexo: d.gender === 'Hembra' ? 'HEMBRA' : 'MACHO',
         color: d.color || '',
         fecha_nac: toStrictIsoDate(d.dob),
@@ -492,14 +619,14 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         id_madre: d.dam || null,
         propietario_nombre: d.owner || null,
         estado: 'APROBADO',
-        tipo_registro: 'EXCEL_IMPORT',
+        tipo_registro: dbTipoRegistro,
         paquete_vendido: serializePerroMetadata(d),
       };
-      const existing = dedupedRecordsMap.get(cleanReg);
+      const existing = dedupedRecordsMap.get(dbStorageReg);
       if (!existing) {
-        dedupedRecordsMap.set(cleanReg, incoming);
+        dedupedRecordsMap.set(dbStorageReg, incoming);
       } else {
-        dedupedRecordsMap.set(cleanReg, {
+        dedupedRecordsMap.set(dbStorageReg, {
           ...existing,
           nombre: existing.nombre && !existing.nombre.startsWith('EJEMPLAR ') ? existing.nombre : incoming.nombre,
           raza: existing.raza && existing.raza !== 'SIN ESPECIFICAR' ? existing.raza : incoming.raza,
@@ -598,14 +725,22 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       ? patch.regNumber.replace(/\*/g, '').trim().toUpperCase()
       : targetReg;
 
-    const currentDog = dogs.find(
-      (d) => normalizePedigreeAlnum(d.regNumber) === targetAlnum || d.regNumber.trim().toUpperCase() === targetReg
+    const currentDog = allRecords.find(
+      (d) =>
+        getDogStorageMapKey(d) === targetAlnum ||
+        normalizePedigreeAlnum(d.regNumber) === targetAlnum ||
+        (d.storageKey || d.regNumber || '').trim().toUpperCase() === targetReg
     );
-    const mergedDog: Partial<DogRecord> = { ...(currentDog || {}), ...patch, regNumber: nextReg };
+    const resolvedTargetReg = (currentDog?.storageKey || targetReg).replace(/\*/g, '').trim().toUpperCase();
+    const mergedDog: Partial<DogRecord> = {
+      ...(currentDog || {}),
+      ...patch,
+      regNumber: currentDog?.isGenogramRef ? (patch.regNumber ?? currentDog.regNumber ?? '') : nextReg,
+    };
 
     try {
       const dbPatch: Record<string, any> = {};
-      if (nextReg && nextReg !== targetReg) dbPatch.numero_registro = nextReg;
+      if (!currentDog?.isGenogramRef && nextReg && nextReg !== resolvedTargetReg) dbPatch.numero_registro = nextReg;
       if (patch.name !== undefined) dbPatch.nombre = patch.name.trim().toUpperCase();
       if (patch.breed !== undefined) dbPatch.raza = patch.breed.trim();
       if (patch.gender !== undefined) dbPatch.sexo = patch.gender === 'Hembra' ? 'HEMBRA' : 'MACHO';
@@ -620,6 +755,8 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         patch.variety !== undefined ||
         patch.breeder !== undefined ||
         patch.country !== undefined ||
+        patch.sourceTable !== undefined ||
+        patch.tableCategory !== undefined ||
         patch.sireReg !== undefined ||
         patch.damReg !== undefined ||
         patch.points !== undefined ||
@@ -632,16 +769,20 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const { error } = await supabase
         .from('perros')
         .update(dbPatch)
-        .in('numero_registro', [targetReg, `*${targetReg}*`]);
+        .in('numero_registro', [resolvedTargetReg, `*${resolvedTargetReg}*`]);
 
       if (error) {
         return { success: false, error: error.message };
       }
 
-      setDogs((prev) =>
+      setAllRecords((prev) =>
         prev.map((d) => {
-          if (normalizePedigreeAlnum(d.regNumber) === targetAlnum || d.regNumber.trim().toUpperCase() === targetReg) {
-            return { ...d, ...patch, regNumber: nextReg };
+          if (
+            getDogStorageMapKey(d) === targetAlnum ||
+            normalizePedigreeAlnum(d.regNumber) === targetAlnum ||
+            (d.storageKey || d.regNumber || '').trim().toUpperCase() === resolvedTargetReg
+          ) {
+            return { ...d, ...patch, regNumber: currentDog?.isGenogramRef ? (patch.regNumber ?? d.regNumber) : nextReg };
           }
           return d;
         })
@@ -657,22 +798,70 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   ): Promise<{ success: boolean; error?: string }> => {
     const targetReg = regNumber.replace(/\*/g, '').trim().toUpperCase();
     const targetAlnum = normalizePedigreeAlnum(targetReg);
+    const matched = allRecords.find(
+      (d) =>
+        getDogStorageMapKey(d) === targetAlnum ||
+        normalizePedigreeAlnum(d.regNumber) === targetAlnum ||
+        (d.storageKey || d.regNumber || '').trim().toUpperCase() === targetReg
+    );
+    const dbKey = (matched?.storageKey || targetReg).replace(/\*/g, '').trim().toUpperCase();
 
     try {
       const { error } = await supabase
         .from('perros')
         .delete()
-        .in('numero_registro', [targetReg, `*${targetReg}*`]);
+        .in('numero_registro', [dbKey, `*${dbKey}*`]);
 
       if (error) {
         return { success: false, error: error.message };
       }
 
-      setDogs((prev) => prev.filter((d) => normalizePedigreeAlnum(d.regNumber) !== targetAlnum));
+      setAllRecords((prev) => prev.filter((d) => normalizePedigreeAlnum(d.regNumber) !== targetAlnum && getDogStorageMapKey(d) !== targetAlnum));
       setSupabaseTotalCount((prev) => Math.max(0, prev - 1));
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error al eliminar en Supabase' };
+    }
+  };
+
+  const cleanupTempFolios = async (): Promise<{ success: boolean; deletedCount?: number; error?: string }> => {
+    try {
+      let deletedCount = 0;
+      let handledByServer = false;
+      try {
+        const res = await fetch('/api/registry/cleanup-temp-folios', {
+          method: 'POST',
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.success) {
+            handledByServer = true;
+            deletedCount = Number(json.deletedCount) || 0;
+          }
+        }
+      } catch {}
+
+      if (!handledByServer) {
+        const { data: deletedRows, error } = await supabase
+          .from('perros')
+          .delete()
+          .or('numero_registro.ilike.INBR-TMP-%,numero_registro.ilike.INBR-EXCEL-%')
+          .select('numero_registro');
+
+        if (error) {
+          return { success: false, error: error.message };
+        }
+        deletedCount = Array.isArray(deletedRows) ? deletedRows.length : 0;
+      }
+
+      setAllRecords((prev) =>
+        prev.filter((d) => !/^INBR-(TMP|EXCEL)-/i.test((d.storageKey || d.regNumber || '').trim()))
+      );
+      await refreshFromSupabase();
+      return { success: true, deletedCount };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Error al limpiar folios temporales' };
     }
   };
 
@@ -687,7 +876,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         return { success: false, error: error.message };
       }
 
-      setDogs([]);
+      setAllRecords([]);
       setSupabaseTotalCount(0);
       if (typeof window !== 'undefined') {
         localStorage.removeItem(LOCAL_STORAGE_DOGS_KEY);
@@ -700,7 +889,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const resetToDefaults = () => {
-    setDogs([]);
+    setAllRecords([]);
     setBreeders(BREEDERS_DIRECTORY);
     if (typeof window !== 'undefined') {
       localStorage.removeItem(LOCAL_STORAGE_DOGS_KEY);
@@ -765,19 +954,24 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   };
 
   const crossReferenceDog = (dog: DogRecord): DogRecord => {
-    return crossReferenceDogWithList(dog, dogs);
+    return crossReferenceDogWithList(dog, allPedigreeDogs);
   };
 
-  const findDogByQuery = (query: string): DogRecord | undefined => {
+  const findDogByQuery = (
+    query: string,
+    options: { includeGenogramRefs?: boolean } = {}
+  ): DogRecord | undefined => {
     const raw = (query || '').replace(/\*/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
     if (!raw) return undefined;
+    const { includeGenogramRefs = false } = options;
+    const pool = includeGenogramRefs ? allPedigreeDogs : dogs;
     const cleanAlnum = raw.replace(/[^A-Z0-9]/g, '');
     const digitsOnly = raw.replace(/\D/g, '');
     const strippedInbr = raw.replace(/^(INBR|REG|CHIP|ISO)[-_\s:]*/i, '').trim();
     const strippedInbrAlnum = strippedInbr.replace(/[^A-Z0-9]/g, '');
 
-    // 1. Strict exact registration match (supports *PA10000*, INBR- prefix, & hyphen/space normalization)
-    const regMatches = dogs.filter((d) => {
+    // 1. Strict exact registration match across eligible tables (official/camada/edicion_especial; or all if includeGenogramRefs)
+    const regMatches = pool.filter((d) => {
       const reg = (d.regNumber || '').replace(/\*/g, '').replace(/\s+/g, ' ').trim().toUpperCase();
       if (!reg) return false;
       const regStripped = reg.replace(/^(INBR|REG)[-_\s:]*/i, '').trim();
@@ -796,8 +990,8 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return crossReferenceDog(best);
     }
 
-    // 2. Exact microchip match (exact string or exact 8+ digit match)
-    const chipMatches = dogs.filter((d) => {
+    // 2. Exact microchip match (exact string or exact 8+ digit match) across all eligible tables/countries
+    const chipMatches = pool.filter((d) => {
       if (!hasRealMicrochip(d.microchip)) return false;
       const dChipRaw = (d.microchip || '').toUpperCase().trim();
       const dChipDigits = dChipRaw.replace(/\D/g, '');
@@ -818,27 +1012,36 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       return undefined;
     }
 
-    // 3. Exact Adult Name match
-    const exactNameAdult = dogs.find((d) => {
+    // 3. Exact Adult Name match across all tables & countries (preferring official over genogram refs)
+    const exactAdultMatches = pool.filter((d) => {
       const name = normalizePedigreeText(d.name);
       return !isCamadaPuppyRecord(d) && (name === raw || name === strippedInbr);
     });
-    if (exactNameAdult) return crossReferenceDog(exactNameAdult);
+    if (exactAdultMatches.length > 0) {
+      const best = exactAdultMatches.reduce((acc, cur) => mergeDogRecords(acc, cur));
+      return crossReferenceDog(best);
+    }
 
     // 4. Any exact name match
-    const exactName = dogs.find((d) => {
+    const exactAnyMatches = pool.filter((d) => {
       const name = normalizePedigreeText(d.name);
       return name === raw || name === strippedInbr;
     });
-    if (exactName) return crossReferenceDog(exactName);
+    if (exactAnyMatches.length > 0) {
+      const best = exactAnyMatches.reduce((acc, cur) => mergeDogRecords(acc, cur));
+      return crossReferenceDog(best);
+    }
 
     // 5. Partial match ONLY on dog name for text-only searches >= 4 characters
     if (raw.length >= 4) {
-      const nameMatch = dogs.find((d) => {
+      const partialMatches = pool.filter((d) => {
         const name = normalizePedigreeText(d.name);
         return !isCamadaPuppyRecord(d) && name.includes(raw);
       });
-      if (nameMatch) return crossReferenceDog(nameMatch);
+      if (partialMatches.length > 0) {
+        const best = partialMatches.reduce((acc, cur) => mergeDogRecords(acc, cur));
+        return crossReferenceDog(best);
+      }
     }
 
     return undefined;
@@ -847,13 +1050,11 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const hydrateAncestorsOnline = async (rootDog: DogRecord, baseList: DogRecord[]): Promise<DogRecord[]> => {
     const collected = new Map<string, DogRecord>();
     baseList.forEach((d) => {
-      if (d?.regNumber) {
-        const k = normalizePedigreeAlnum(d.regNumber) || d.regNumber.toUpperCase().trim();
-        collected.set(k, d);
-      }
+      const k = getDogStorageMapKey(d);
+      if (k) collected.set(k, d);
     });
-    const rootKey = normalizePedigreeAlnum(rootDog.regNumber) || rootDog.regNumber.toUpperCase().trim();
-    collected.set(rootKey, rootDog);
+    const rootKey = getDogStorageMapKey(rootDog);
+    if (rootKey) collected.set(rootKey, rootDog);
 
     const fetchedQueries = new Set<string>();
     let frontier: DogRecord[] = [rootDog];
@@ -882,14 +1083,15 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (missingQueries.length === 0) break;
 
       const results = await Promise.all(
-        missingQueries.slice(0, 12).map((q) => libSearchDog(q).catch(() => null))
+        missingQueries.slice(0, 12).map((q) => libSearchDog(q, { includeGenogramRefs: true }).catch(() => null))
       );
 
       const newlyAdded: DogRecord[] = [];
       results.forEach((row) => {
         if (!row) return;
         const mapped = mapSupabaseToDogRecord(row);
-        const k = normalizePedigreeAlnum(mapped.regNumber) || mapped.regNumber.toUpperCase().trim();
+        const k = getDogStorageMapKey(mapped);
+        if (!k) return;
         const existing = collected.get(k);
         const merged = existing ? mergeDogRecords(existing, mapped) : mapped;
         collected.set(k, merged);
@@ -917,22 +1119,22 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const local = findDogByQuery(query);
     if (local) {
       if (!isLoadingSupabase) return local;
-      // If full Supabase sync is still in flight, hydrate ancestors up to 4G immediately
-      const expanded = await hydrateAncestorsOnline(local, dogs);
-      if (expanded.length > dogs.length) {
-        setDogs(expanded);
+      // If full Supabase sync is still in flight, hydrate ancestors (including Genograma refs) up to 4G
+      const expanded = await hydrateAncestorsOnline(local, allPedigreeDogs);
+      if (expanded.length > allRecords.length) {
+        setAllRecords(expanded);
       }
       return crossReferenceDogWithList(local, expanded);
     }
 
-    // 2. Query Supabase directly in real-time
+    // 2. Query Supabase directly in real-time (official dogs only; exclude standalone Genograma refs)
     try {
-      const livePerro = await libSearchDog(query);
+      const livePerro = await libSearchDog(query, { includeGenogramRefs: false });
       if (livePerro) {
         const mapped = mapSupabaseToDogRecord(livePerro);
-        const expanded = await hydrateAncestorsOnline(mapped, dogs);
+        const expanded = await hydrateAncestorsOnline(mapped, allPedigreeDogs);
 
-        setDogs(() => {
+        setAllRecords(() => {
           if (typeof window !== 'undefined') {
             try {
               localStorage.setItem(LOCAL_STORAGE_DOGS_KEY, JSON.stringify(expanded));
@@ -956,6 +1158,8 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     <RegistryContext.Provider
       value={{
         dogs,
+        genogramDogs,
+        allPedigreeDogs,
         breeders,
         isLoadingSupabase,
         supabaseConnected,
@@ -964,6 +1168,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         addBreedersFromExcel,
         updateDogRecord,
         deleteDogRecord,
+        cleanupTempFolios,
         clearAllDogs,
         resetToDefaults,
         findDogByQuery,

@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { DogRecord } from '../data/registryData';
 import { useRegistry } from '../context/RegistryContext';
-import { buildEightGenPedigree, EightGenPedigree } from '../utils/pedigreeResolver';
+import { buildEightGenPedigree, EightGenPedigree, findDirectDescendants, getRecordKey } from '../utils/pedigreeResolver';
 import {
   Dna,
   Search,
@@ -57,7 +57,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
   className = '',
   showExportButton = true,
 }) => {
-  const { dogs: allDogs } = useRegistry();
+  const { allPedigreeDogs: allDogs } = useRegistry();
 
   // Active root dog (supports internal backward navigation to inspect any ancestor's 4G tree)
   const [activeDog, setActiveDog] = useState<DogRecord>(dog);
@@ -837,7 +837,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
     );
   };
 
-  const isViewingAncestor = activeDog.regNumber !== dog.regNumber;
+  const isViewingAncestor = getRecordKey(activeDog) !== getRecordKey(dog);
 
   return (
     <div
@@ -879,7 +879,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
             <div className="flex items-center gap-1.5 text-[10px] sm:text-[11px] text-neutral-400 truncate">
               <span className="text-white font-medium truncate">{activeDog.name}</span>
               <span aria-hidden="true" className="text-[#D4AF37]">·</span>
-              <span className="font-mono text-[#FFE885]">{activeDog.regNumber}</span>
+              <span className="font-mono text-[#FFE885]">{activeDog.regNumber || 'Sin folio INBR (Genograma)'}</span>
             </div>
           </div>
         </div>
@@ -1109,18 +1109,24 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
                 <div className="flex items-center justify-between p-2 rounded-lg bg-neutral-900 border border-neutral-800">
                   <span className="text-neutral-400">N° de Registro:</span>
                   <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[#FFE885] font-bold">{selectedNode.regNumber}</span>
-                    <button
-                      onClick={() => handleCopyText(selectedNode.regNumber)}
-                      className="p-1 hover:text-white text-neutral-400"
-                      title="Copiar registro"
-                    >
-                      {copiedText === selectedNode.regNumber ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
+                    <span className="font-mono text-[#FFE885] font-bold">
+                      {selectedNode.regNumber && selectedNode.regNumber !== '—'
+                        ? selectedNode.regNumber
+                        : 'Sin folio INBR'}
+                    </span>
+                    {selectedNode.regNumber && selectedNode.regNumber !== '—' && (
+                      <button
+                        onClick={() => handleCopyText(selectedNode.regNumber)}
+                        className="p-1 hover:text-white text-neutral-400"
+                        title="Copiar registro"
+                      >
+                        {copiedText === selectedNode.regNumber ? (
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -1166,6 +1172,47 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
                     <span className="text-neutral-200">{selectedNode.owner}</span>
                   </div>
                 )}
+
+                {selectedNode.dogRecord && (selectedNode.dogRecord.sourceTable || selectedNode.dogRecord.country) && (
+                  <div className="flex items-center justify-between p-2 rounded-lg bg-neutral-900 border border-neutral-800">
+                    <span className="text-neutral-400">Tabla / País:</span>
+                    <span className="text-[#FFE885] font-mono text-[11px] truncate max-w-[165px]">
+                      {selectedNode.dogRecord.sourceTable || 'Base INBR'} • {selectedNode.dogRecord.country || 'México'}
+                    </span>
+                  </div>
+                )}
+
+                {(() => {
+                  const descendants = selectedNode.dogRecord
+                    ? findDirectDescendants(selectedNode.dogRecord, allDogs)
+                    : [];
+                  if (descendants.length === 0) return null;
+                  return (
+                    <div className="p-2.5 rounded-lg bg-neutral-900/90 border border-[#D4AF37]/35 space-y-1.5">
+                      <span className="text-[10px] uppercase font-bold text-[#FFE885] block">
+                        Descendencia en Base ({descendants.length})
+                      </span>
+                      <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
+                        {descendants.slice(0, 8).map((child, i) => (
+                          <button
+                            key={getRecordKey(child) || i}
+                            type="button"
+                            onClick={() => {
+                              setActiveDog(child);
+                              setSelectedNode(null);
+                            }}
+                            className="w-full text-left px-2 py-1 rounded bg-black/60 hover:bg-[#1C160B] border border-neutral-800 hover:border-[#D4AF37]/50 text-[10px] flex items-center justify-between gap-2 transition-colors"
+                          >
+                            <span className="text-white font-semibold truncate">{child.name}</span>
+                            <span className="text-[#FFE885] font-mono shrink-0">
+                              {child.regNumber || 'Genograma'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -1188,7 +1235,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
               </button>
             )}
 
-            {selectedNode.dogRecord && onOpenCertificate && (
+            {selectedNode.dogRecord && !selectedNode.dogRecord.isGenogramRef && selectedNode.dogRecord.regNumber && onOpenCertificate && (
               <button
                 type="button"
                 onClick={() => {

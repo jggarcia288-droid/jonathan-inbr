@@ -31,12 +31,18 @@ export function useSupabaseAncestorSearch(
   options: UseSupabaseAncestorSearchOptions = {}
 ) {
   const { genderFilter = 'ALL', limit = 8, debounceMs = 200 } = options;
-  const { dogs: localDogs } = useRegistry();
+  const { allPedigreeDogs: localDogs } = useRegistry();
   const [suggestions, setSuggestions] = useState<AncestorSuggestion[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const timeoutRef = useRef<any>(null);
+
+  const sanitizeSuggestionReg = (reg?: string | null) => {
+    const clean = (reg || '').trim();
+    if (!clean || /^(GENOREF-|INBR-TMP-|INBR-EXCEL-|SIN-FOLIO-)/i.test(clean)) return '';
+    return clean;
+  };
 
   const performSearch = useCallback(
     async (searchTerm: string) => {
@@ -58,7 +64,7 @@ export function useSupabaseAncestorSearch(
       setError(null);
 
       try {
-        // 1. Search in live Supabase 'perros' table (1,219+ records)
+        // 1. Search in live Supabase 'perros' table
         let queryBuilder = supabase
           .from('perros')
           .select('numero_registro, nombre, raza, sexo, color, chip, id_padre, id_madre, fotos, propietario_nombre')
@@ -81,10 +87,11 @@ export function useSupabaseAncestorSearch(
         if (supabaseData && Array.isArray(supabaseData)) {
           supabaseData.forEach((row: SupabasePerro) => {
             const key = (row.numero_registro || row.nombre).toUpperCase().trim();
+            const cleanReg = sanitizeSuggestionReg(row.numero_registro);
             resultsMap.set(key, {
               id: row.numero_registro || `sb-${Math.random()}`,
               name: row.nombre || 'SIN NOMBRE',
-              regNumber: row.numero_registro || 'N/A',
+              regNumber: cleanReg || 'SIN FOLIO',
               breed: row.raza || 'Raza Oficial',
               gender: (row.sexo || 'MACHO').toUpperCase(),
               color: row.color || '',
@@ -98,11 +105,11 @@ export function useSupabaseAncestorSearch(
           });
         }
 
-        // 2. Also search in local registry dogs (merged sample & imported dogs)
+        // 2. Also search in local registry dogs (including Genograma reference ancestors)
         const localMatches = localDogs.filter((d) => {
           const matchText =
             d.name.toLowerCase().includes(trimmed.toLowerCase()) ||
-            d.regNumber.toLowerCase().includes(trimmed.toLowerCase()) ||
+            (d.regNumber && d.regNumber.toLowerCase().includes(trimmed.toLowerCase())) ||
             (d.microchip && d.microchip.includes(trimmed));
 
           if (!matchText) return false;
@@ -117,12 +124,13 @@ export function useSupabaseAncestorSearch(
         });
 
         localMatches.slice(0, limit).forEach((d) => {
-          const key = d.regNumber.toUpperCase().trim();
+          const key = (d.storageKey || d.regNumber || d.name).toUpperCase().trim();
+          const cleanReg = sanitizeSuggestionReg(d.regNumber);
           if (!resultsMap.has(key)) {
             resultsMap.set(key, {
-              id: d.regNumber,
+              id: d.storageKey || d.regNumber || d.name,
               name: d.name,
-              regNumber: d.regNumber,
+              regNumber: cleanReg || 'SIN FOLIO',
               breed: d.breed,
               gender: d.gender.toLowerCase().includes('h') ? 'HEMBRA' : 'MACHO',
               color: d.color,

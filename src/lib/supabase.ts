@@ -150,14 +150,31 @@ function mergePerroVariants(rows: SupabasePerro[]): SupabasePerro {
   return base;
 }
 
+export function isGenogramRefSupabaseRow(r?: Partial<SupabasePerro> | null): boolean {
+  if (!r) return false;
+  const reg = (r.numero_registro || '').trim().toUpperCase();
+  const tipo = (r.tipo_registro || '').trim().toUpperCase();
+  if (tipo === 'GENOGRAMA_REF' || reg.startsWith('GENOREF-')) return true;
+  if (typeof r.paquete_vendido === 'string' && r.paquete_vendido.includes('"isGenogramRef":true')) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Searches for a dog in real-time in Supabase by registration number, microchip, or name.
  * Supports prefixes (INBR-F110369 -> F110369), asterisked regs (*PA10000* -> PA10000),
  * formatted microchips (spaces/dashes), and merges duplicate variants so complete data is returned.
  */
-export async function searchDogInSupabase(query: string): Promise<SupabasePerro | null> {
+export async function searchDogInSupabase(
+  query: string,
+  options: { includeGenogramRefs?: boolean } = {}
+): Promise<SupabasePerro | null> {
+  const { includeGenogramRefs = false } = options;
   const raw = (query || '').trim();
   if (!raw) return null;
+
+  const isEligibleRow = (r: SupabasePerro) => includeGenogramRefs || !isGenogramRefSupabaseRow(r);
 
   try {
     const upper = raw.toUpperCase();
@@ -179,6 +196,7 @@ export async function searchDogInSupabase(query: string): Promise<SupabasePerro 
     const targetQueryAlnum = strippedInbrAlnum || alnumOnly;
 
     const isExactMatchRow = (r: SupabasePerro, matchedRegTarget?: string): boolean => {
+      if (!isEligibleRow(r)) return false;
       const rRegAlnum = normalizeRegCode(r.numero_registro);
       const rRawAlnum = (r.numero_registro || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       const rChipDigits = (r.chip || '').replace(/\D/g, '');
@@ -263,6 +281,7 @@ export async function searchDogInSupabase(query: string): Promise<SupabasePerro 
 
       if (wildcardChips && wildcardChips.length > 0) {
         const exactChipMatches = (wildcardChips as SupabasePerro[]).filter((r) => {
+          if (!isEligibleRow(r)) return false;
           const cDigits = (r.chip || '').replace(/\D/g, '');
           return cDigits === digitsOnly;
         });
@@ -311,10 +330,11 @@ export async function searchDogInSupabase(query: string): Promise<SupabasePerro 
       .from('perros')
       .select('*')
       .ilike('nombre', `%${searchToken}%`)
-      .limit(35);
+      .limit(60);
 
     if (!nameError && nameMatches && nameMatches.length > 0) {
-      const allRows = nameMatches as SupabasePerro[];
+      const allRows = (nameMatches as SupabasePerro[]).filter(isEligibleRow);
+      if (allRows.length === 0) return null;
       const adultRows = allRows.filter((r) => !isLitterRow(r));
       const pool = adultRows.length > 0 ? adultRows : allRows;
 

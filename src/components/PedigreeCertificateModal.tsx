@@ -62,7 +62,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
   onClose,
   onOpenAdminPanel 
 }) => {
-  const { dogs } = useRegistry();
+  const { allPedigreeDogs } = useRegistry();
   const { user, isAuthenticated } = useAuth();
   const { content, updateContent } = useDynamicContent();
 
@@ -183,8 +183,8 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
     setTimeout(() => setFeedback(null), 3000);
   };
 
-  // Build pedigree tree recursively
-  const pedigree = dog ? buildEightGenPedigree(dog, dogs) : null;
+  // Build pedigree tree recursively (including Genograma-only reference ancestors)
+  const pedigree = dog ? buildEightGenPedigree(dog, allPedigreeDogs) : null;
 
   // Global pointer/mouse move and up listeners for drag & drop (ultra smooth 60fps)
   useEffect(() => {

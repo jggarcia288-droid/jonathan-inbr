@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { useRegistry } from '../context/RegistryContext';
 import { DogRecord } from '../data/registryData';
 import { getBreedImageByIdOrName, resolveOfficialBreed } from '../utils/breedImages';
+import { normalizePedigreeText } from '../utils/pedigreeResolver';
 import confetti from 'canvas-confetti';
 import { 
   FileSpreadsheet, 
@@ -11,6 +12,7 @@ import {
   AlertTriangle, 
   Download, 
   Database, 
+  Dna,
   X, 
   Trash2,
   Table, 
@@ -45,12 +47,21 @@ interface DetectedColumnsSummary {
 
 type ColumnMapField = keyof DetectedColumnsSummary;
 type ManualColumnMap = Partial<Record<ColumnMapField, string>>;
+type ImportMode = 'auto' | 'official' | 'camada' | 'edicion_especial' | 'genograma';
+type TableCategory = 'OFICIAL' | 'CAMADA' | 'EDICION_ESPECIAL' | 'GENOGRAMA';
+
+interface DetectedTableBadge {
+  tableName: string;
+  category: TableCategory;
+  country: string;
+  count: number;
+}
 
 export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { addDogsFromExcel, dogs, totalCustomRecords, clearAllDogs } = useRegistry();
+  const { addDogsFromExcel, dogs, genogramDogs, cleanupTempFolios, clearAllDogs } = useRegistry();
   
   const [fileName, setFileName] = useState<string | null>(null);
   const [workbookState, setWorkbookState] = useState<XLSX.WorkBook | null>(null);
@@ -59,6 +70,9 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   const [rawHeaders, setRawHeaders] = useState<string[]>([]);
   const [columnOverrides, setColumnOverrides] = useState<ManualColumnMap>({});
   const [showColumnMapper, setShowColumnMapper] = useState<boolean>(false);
+  const [importMode, setImportMode] = useState<ImportMode>('auto');
+  const [autoDetectedGenograma, setAutoDetectedGenograma] = useState<boolean>(false);
+  const [detectedTables, setDetectedTables] = useState<DetectedTableBadge[]>([]);
   const [parsedDogs, setParsedDogs] = useState<DogRecord[]>([]);
   const [duplicateRegs, setDuplicateRegs] = useState<string[]>([]);
   const [duplicateChips, setDuplicateChips] = useState<string[]>([]);
@@ -66,12 +80,114 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   const [missingBreedCount, setMissingBreedCount] = useState<number>(0);
   const [missingRegCount, setMissingRegCount] = useState<number>(0);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [importSuccess, setImportSuccess] = useState<number | null>(null);
+  const [importSuccess, setImportSuccess] = useState<{ count: number; mode: ImportMode; tables: DetectedTableBadge[] } | null>(null);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+  const [confirmCleanupOpen, setConfirmCleanupOpen] = useState(false);
+  const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   if (!isOpen) return null;
+
+  const tempFolioDogsCount = dogs.filter((d) =>
+    /^INBR-(TMP|EXCEL)-/i.test((d.regNumber || '').trim())
+  ).length;
+
+  const isGenogramNameHint = (text?: string | null): boolean =>
+    /(genogram|genealog|ascend|decend|descend|ancestr|arbol)/i.test(text || '');
+
+  const isCamadaNameHint = (text?: string | null): boolean =>
+    /(camada|camadas|litter|cachorros)/i.test(text || '');
+
+  const isSpecialEditionNameHint = (text?: string | null): boolean =>
+    /(edicion\s*especial|especial|special\s*edition|ed\.?\s*esp|gold\s*edition)/i.test(text || '');
+
+  const inferCountryFromText = (text?: string | null): string => {
+    const t = normalizePedigreeText(text);
+    if (!t) return 'México';
+    if (/(COLOMBIA|MEDELLIN|BOGOTA|CALI|BARRANQUILLA)/.test(t)) return 'Colombia';
+    if (/(\bUSA\b|EEUU|ESTADOS UNIDOS|UNITED STATES|\bTEXAS\b|HOUSTON|CALIFORNIA|FLORIDA|PUERTO RICO)/.test(t)) {
+      return t.includes('PUERTO RICO') ? 'Puerto Rico' : 'USA';
+    }
+    if (/(ECUADOR|GUAYAQUIL|QUITO)/.test(t)) return 'Ecuador';
+    if (/(\bPERU\b|LIMA)/.test(t)) return 'Perú';
+    if (/(ESPANA|SPAIN|MADRID|BARCELONA)/.test(t)) return 'España';
+    if (/(CHILE|SANTIAGO)/.test(t)) return 'Chile';
+    if (/(ARGENTINA|BUENOS AIRES)/.test(t)) return 'Argentina';
+    if (/(COSTA RICA|SAN JOSE)/.test(t)) return 'Costa Rica';
+    if (/(PANAMA)/.test(t)) return 'Panamá';
+    if (/(GUATEMALA)/.test(t)) return 'Guatemala';
+    if (/(HONDURAS)/.test(t)) return 'Honduras';
+    if (/(EL SALVADOR|SALVADOR)/.test(t)) return 'El Salvador';
+    if (/(DOMINICANA|SANTO DOMINGO)/.test(t)) return 'República Dominicana';
+    if (/(BRASIL|BRAZIL)/.test(t)) return 'Brasil';
+    if (/(VENEZUELA|CARACAS)/.test(t)) return 'Venezuela';
+    if (/(BOLIVIA)/.test(t)) return 'Bolivia';
+    if (/(URUGUAY)/.test(t)) return 'Uruguay';
+    if (/(PARAGUAY)/.test(t)) return 'Paraguay';
+    if (/(CANADA)/.test(t)) return 'Canadá';
+    if (/(MEXICO|\bMX\b|CDMX|GUADALAJARA|MONTERREY|TOLUCA)/.test(t)) return 'México';
+    return 'México';
+  };
+
+  const inferTableMetadata = (
+    sheetName?: string,
+    sourceFileName?: string | null
+  ): { tableName: string; category: TableCategory; country: string } => {
+    const cleanFileBase = (sourceFileName || '')
+      .replace(/\.(xlsx|xls|csv)$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const cleanSheet = (sheetName || '').replace(/\s+/g, ' ').trim();
+    const isGenericSheet =
+      !cleanSheet ||
+      /^(hoja\s*\d*|sheet\s*\d*|table\s*\d*|datos|registros?|pagina\s*\d*)$/i.test(cleanSheet);
+    const tableName = !isGenericSheet
+      ? cleanSheet
+      : cleanFileBase || cleanSheet || 'TABLA INBR';
+
+    const combinedHint = `${cleanSheet} ${cleanFileBase}`;
+    const category: TableCategory = isGenogramNameHint(combinedHint)
+      ? 'GENOGRAMA'
+      : isSpecialEditionNameHint(combinedHint)
+      ? 'EDICION_ESPECIAL'
+      : isCamadaNameHint(combinedHint)
+      ? 'CAMADA'
+      : 'OFICIAL';
+
+    const country = inferCountryFromText(cleanSheet) !== 'México'
+      ? inferCountryFromText(cleanSheet)
+      : inferCountryFromText(cleanFileBase);
+
+    return { tableName, category, country };
+  };
+
+  const buildGenogramStorageKey = (
+    nameVal: string,
+    sireVal: string,
+    damVal: string,
+    breedVal: string,
+    colorVal: string,
+    countryVal: string
+  ): string => {
+    const seed = [
+      normalizePedigreeText(nameVal),
+      normalizePedigreeText(sireVal),
+      normalizePedigreeText(damVal),
+      normalizePedigreeText(breedVal),
+      normalizePedigreeText(colorVal),
+      normalizePedigreeText(countryVal),
+    ].join('|');
+    let h1 = 2166136261;
+    let h2 = 5381;
+    for (let i = 0; i < seed.length; i++) {
+      h1 ^= seed.charCodeAt(i);
+      h1 = Math.imul(h1, 16777619);
+      h2 = (Math.imul(h2, 33) ^ seed.charCodeAt(i)) >>> 0;
+    }
+    return `GENOREF-${(h1 >>> 0).toString(16).toUpperCase().padStart(8, '0')}${h2.toString(16).toUpperCase().padStart(8, '0').slice(0, 4)}`;
+  };
 
   const normalizeKey = (key: string): string => {
     return key
@@ -128,14 +244,16 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
 
   const parseSheetRows = (
     worksheet: XLSX.WorkSheet,
-    batchStamp: string,
     sheetOffset: number,
     sheetName?: string,
-    overrides?: ManualColumnMap
-  ): { rows: DogRecord[]; cols: DetectedColumnsSummary; missingRegs: number; headers: string[] } => {
+    overrides?: ManualColumnMap,
+    mode: ImportMode = 'official',
+    sourceFileName?: string | null
+  ): { rows: DogRecord[]; cols: DetectedColumnsSummary; missingRegs: number; headers: string[]; meta: { tableName: string; category: TableCategory; country: string } } => {
+    const meta = inferTableMetadata(sheetName, sourceFileName);
     const aoa: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' }) as any[][];
     if (!aoa || aoa.length === 0) {
-      return { rows: [], cols: {}, missingRegs: 0, headers: [] };
+      return { rows: [], cols: {}, missingRegs: 0, headers: [], meta };
     }
 
     let headerRowIdx = 0;
@@ -174,7 +292,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         }).length >= 3
       );
       if (fallbackIdx === -1) {
-        return { rows: [], cols: {}, missingRegs: 0, headers: [] };
+        return { rows: [], cols: {}, missingRegs: 0, headers: [], meta };
       }
       headerRowIdx = fallbackIdx;
     }
@@ -189,7 +307,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     );
 
     if (!rawJson || rawJson.length === 0) {
-      return { rows: [], cols: {}, missingRegs: 0, headers: [] };
+      return { rows: [], cols: {}, missingRegs: 0, headers: [], meta };
     }
 
     const headerKeys = Object.keys(rawJson[0] || {});
@@ -221,16 +339,25 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       return autoVal;
     };
 
+    const regHeaderPatterns =
+      mode === 'genograma'
+        ? [
+            'numeroregistro', 'noregistro', 'nroregistro', 'numero_registro', 'numregistro', 'nregistro',
+            'noreg', 'nreg', 'folioregistro', 'folioinbr', 'folio', 'certificado', 'matricula',
+            'registro', 'regnumber', 'reg', 'codigo', 'clave'
+          ]
+        : [
+            'numeroregistro', 'noregistro', 'nroregistro', 'numero_registro', 'numregistro', 'nregistro',
+            'noreg', 'nreg', 'folioregistro', 'folioinbr', 'folio', 'certificado', 'matricula',
+            'registro', 'regnumber', 'reg', 'consecutivo', 'expediente', 'libro', 'asiento',
+            'pedigri', 'pedigree', 'codigo', 'clave', 'numero', 'nro', 'num', 'no', 'n', 'inbr', 'id'
+          ];
+
     let regCol = resolveOverride(
       'reg',
       matchHeader(
-        [
-          'numeroregistro', 'noregistro', 'nroregistro', 'numero_registro', 'numregistro', 'nregistro',
-          'noreg', 'nreg', 'folioregistro', 'folioinbr', 'folio', 'certificado', 'matricula',
-          'registro', 'regnumber', 'reg', 'consecutivo', 'expediente', 'libro', 'asiento',
-          'pedigri', 'pedigree', 'codigo', 'clave', 'numero', 'nro', 'num', 'no', 'n', 'inbr', 'id'
-        ],
-        ['padre', 'madre', 'sire', 'dam', 'fecha', 'tipo', 'region', 'estado', 'anterior', 'previo', 'chip', 'microchip', 'tel', 'telefono', 'cel']
+        regHeaderPatterns,
+        ['padre', 'madre', 'sire', 'dam', 'fecha', 'tipo', 'region', 'estado', 'anterior', 'previo', 'chip', 'microchip', 'tel', 'telefono', 'cel', 'abuelo', 'abuela']
       )
     );
     let chipCol = resolveOverride(
@@ -274,6 +401,10 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     const countryCol = resolveOverride('country', matchHeader(['pais', 'country', 'nacion', 'origen']));
     const pointsCol = resolveOverride('points', matchHeader(['puntos', 'points', 'pts']));
     const titlesCol = resolveOverride('titles', matchHeader(['titulos', 'titles', 'campeonato']));
+    const gpPaternalSireCol = matchHeader(['abuelopaterno', 'abuelop', 'siresire', 'padrepadre']);
+    const gpPaternalDamCol = matchHeader(['abuelapaterna', 'abuelap', 'siredam', 'madrepadre']);
+    const gpMaternalSireCol = matchHeader(['abuelomaterno', 'abuelom', 'damsire', 'padremadre']);
+    const gpMaternalDamCol = matchHeader(['abuelamaterna', 'abuelam', 'damdam', 'madremadre']);
 
     // If dog name came from 'EJEMPLAR'/'PERRO' and there is an unused 'NOMBRE' column, use it for Propietario
     if (!ownerCol && !overrides?.owner && nameCol && !normalizeKey(nameCol).startsWith('nombre')) {
@@ -299,7 +430,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         ].filter(Boolean) as string[]
       );
 
-    if (!regCol && overrides?.reg !== '__NONE__') {
+    if (!regCol && overrides?.reg !== '__NONE__' && mode !== 'genograma') {
       const used = getUsedKeys();
       let bestKey: string | undefined;
       let bestHits = 0;
@@ -434,7 +565,21 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       }
 
       const chipDigits = chip.replace(/\D/g, '');
-      const reg = regRaw || (chipDigits.length >= 6 ? `SIN-FOLIO-${chipDigits}` : `INBR-TMP-${batchStamp}-${sheetOffset + index + 1}`);
+      const cleanRawReg = regRaw.replace(/\*/g, '').trim().toUpperCase();
+      const effectiveCategory: TableCategory =
+        mode === 'genograma'
+          ? 'GENOGRAMA'
+          : mode === 'camada'
+          ? 'CAMADA'
+          : mode === 'edicion_especial'
+          ? 'EDICION_ESPECIAL'
+          : mode === 'official'
+          ? meta.category === 'GENOGRAMA'
+            ? 'OFICIAL'
+            : meta.category
+          : meta.category;
+      const isRowGenogramaRef = effectiveCategory === 'GENOGRAMA' || (!cleanRawReg && chipDigits.length < 6);
+      const reg = cleanRawReg || (!isRowGenogramaRef && chipDigits.length >= 6 ? `SIN-FOLIO-${chipDigits}` : '');
 
       const sire = (sireCol ? cellToCleanText(row[sireCol]) : '') || 'SIN REGISTRO';
       const sireReg = (sireRegCol ? cellToCleanText(row[sireRegCol]) : '') || '—';
@@ -442,11 +587,21 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       const damReg = (damRegCol ? cellToCleanText(row[damRegCol]) : '') || '—';
       let owner = (ownerCol ? cellToCleanText(row[ownerCol]) : '') || 'Criadero Oficial INBR';
 
-      const isCamada = /^(?:CA|CU|CPR|CGTB|CKM|CTRI|SBCC|C)\d/i.test(reg);
+      const isCamada =
+        !isRowGenogramaRef &&
+        (effectiveCategory === 'CAMADA' || /^(?:CA|CU|CPR|CGTB|CKM|CTRI|SBCC|C)\d/i.test(reg));
+      const finalCategory: TableCategory = isRowGenogramaRef
+        ? 'GENOGRAMA'
+        : effectiveCategory === 'EDICION_ESPECIAL'
+        ? 'EDICION_ESPECIAL'
+        : isCamada
+        ? 'CAMADA'
+        : 'OFICIAL';
+
       if (isCamada && (!name || name.toUpperCase() === sire.toUpperCase() || name.toUpperCase() === dam.toUpperCase())) {
         name = `CACHORRO ${reg.toUpperCase()}`;
       } else if (!name) {
-        name = regRaw ? `EJEMPLAR ${regRaw.toUpperCase()}` : `EJEMPLAR #${sheetOffset + index + 1}`;
+        name = cleanRawReg ? `EJEMPLAR ${cleanRawReg}` : `ANCESTRO GENOGRAMA #${sheetOffset + index + 1}`;
       }
 
       if (
@@ -457,19 +612,33 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       }
 
       const rawBreed = breedCol ? cellToCleanText(row[breedCol]) : '';
-      const breed = resolveOfficialBreed(reg, rawBreed, sheetName);
-      const variety = (varietyCol ? cellToCleanText(row[varietyCol]) : '') || (isCamada ? 'Camada Registrada' : 'Standard');
+      const breed = resolveOfficialBreed(reg || name, rawBreed, sheetName);
+      const variety =
+        (varietyCol ? cellToCleanText(row[varietyCol]) : '') ||
+        (isRowGenogramaRef
+          ? 'Base Genograma'
+          : finalCategory === 'EDICION_ESPECIAL'
+          ? 'Edición Especial'
+          : isCamada
+          ? 'Camada Registrada'
+          : 'Standard');
       const genderRaw = (genderCol ? cellToCleanText(row[genderCol]) : '').toLowerCase();
       const gender: 'Macho' | 'Hembra' =
         genderRaw.startsWith('h') || genderRaw.startsWith('f') ? 'Hembra' : 'Macho';
       const color = (colorCol ? cellToCleanText(row[colorCol]) : '') || 'SIN ESPECIFICAR';
       const dob = dobCol ? parseExcelDate(row[dobCol]) : 'SIN FECHA';
       const breeder = (breederCol ? cellToCleanText(row[breederCol]) : '') || owner;
-      const country = (countryCol ? cellToCleanText(row[countryCol]) : '') || 'México';
+      const country = (countryCol ? cellToCleanText(row[countryCol]) : '') || meta.country || 'México';
       const pointsRaw = pointsCol ? cellToCleanText(row[pointsCol]) : '';
       const points = parseInt(pointsRaw, 10) || 0;
       const titlesRaw = titlesCol ? cellToCleanText(row[titlesCol]) : '';
       const titles = titlesRaw ? titlesRaw.split(/[,;/]/).map((t) => t.trim()).filter(Boolean) : [];
+
+      const gpSS = gpPaternalSireCol ? cellToCleanText(row[gpPaternalSireCol]) : '';
+      const gpSD = gpPaternalDamCol ? cellToCleanText(row[gpPaternalDamCol]) : '';
+      const gpDS = gpMaternalSireCol ? cellToCleanText(row[gpMaternalSireCol]) : '';
+      const gpDD = gpMaternalDamCol ? cellToCleanText(row[gpMaternalDamCol]) : '';
+      const hasAnyGp = Boolean(gpSS || gpSD || gpDS || gpDD);
 
       const extraFields: Record<string, string> = {};
       headerKeys.forEach((hk) => {
@@ -481,8 +650,16 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         }
       });
 
+      const storageKey = isRowGenogramaRef
+        ? (cleanRawReg || buildGenogramStorageKey(name, sire, dam, breed, color, country))
+        : reg;
+
       rows.push({
-        regNumber: reg.replace(/\*/g, '').trim().toUpperCase(),
+        regNumber: reg,
+        storageKey,
+        isGenogramRef: isRowGenogramaRef,
+        sourceTable: meta.tableName,
+        tableCategory: finalCategory,
         microchip: chip,
         name: name.toUpperCase(),
         breed,
@@ -499,42 +676,132 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         damReg,
         points,
         titles,
-        imageUrl: getBreedImageByIdOrName(breed, reg),
+        imageUrl: getBreedImageByIdOrName(breed, reg || name),
         status: 'ACTIVE_VALIDATED',
         extraFields: Object.keys(extraFields).length > 0 ? extraFields : undefined,
+        genogram: hasAnyGp
+          ? {
+              sire: {
+                name: sire,
+                reg: sireReg !== '—' ? sireReg : '',
+                titles: [],
+                sire: { name: gpSS || 'SIN REGISTRO', reg: '', titles: [], sire: '', dam: '' },
+                dam: { name: gpSD || 'SIN REGISTRO', reg: '', titles: [], sire: '', dam: '' },
+              },
+              dam: {
+                name: dam,
+                reg: damReg !== '—' ? damReg : '',
+                titles: [],
+                sire: { name: gpDS || 'SIN REGISTRO', reg: '', titles: [], sire: '', dam: '' },
+                dam: { name: gpDD || 'SIN REGISTRO', reg: '', titles: [], sire: '', dam: '' },
+              },
+            }
+          : undefined,
       });
     });
 
-    return { rows, cols: colsSummary, missingRegs, headers: headerKeys };
+    return { rows, cols: colsSummary, missingRegs, headers: headerKeys, meta };
   };
 
-  const extractFromWorkbook = (workbook: XLSX.WorkBook, sheetChoice: string, customOverrides?: ManualColumnMap) => {
-    const batchStamp = Date.now().toString(36).toUpperCase().slice(-5);
+  const extractFromWorkbook = (
+    workbook: XLSX.WorkBook,
+    sheetChoice: string,
+    customOverrides?: ManualColumnMap,
+    explicitMode?: ImportMode,
+    sourceFileName?: string | null
+  ) => {
     const targets =
       sheetChoice === '__ALL__'
         ? workbook.SheetNames
         : [sheetChoice].filter((s) => workbook.Sheets[s]);
 
+    const requestedMode: ImportMode = explicitMode || 'auto';
+    const effectiveFileName = sourceFileName ?? fileName;
+
     let allDogs: DogRecord[] = [];
     let firstCols: DetectedColumnsSummary | null = null;
     let firstHeaders: string[] = [];
     let totalMissingRegs = 0;
+    const tableBadges: DetectedTableBadge[] = [];
+    let anyAutoGenograma = false;
 
     targets.forEach((sheetName) => {
       const ws = workbook.Sheets[sheetName];
       if (!ws) return;
-      const { rows, cols, missingRegs, headers } = parseSheetRows(ws, batchStamp, allDogs.length, sheetName, customOverrides);
-      if (rows.length > 0) {
-        if (!firstCols) firstCols = cols;
-        if (firstHeaders.length === 0 && headers.length > 0) firstHeaders = headers;
-        totalMissingRegs += missingRegs;
-        allDogs = allDogs.concat(rows);
+
+      const sheetMeta = inferTableMetadata(sheetName, effectiveFileName);
+      let sheetMode: ImportMode = requestedMode;
+
+      if (requestedMode === 'auto') {
+        if (sheetMeta.category === 'GENOGRAMA') {
+          sheetMode = 'genograma';
+          anyAutoGenograma = true;
+        } else if (sheetMeta.category === 'CAMADA') {
+          sheetMode = 'camada';
+        } else if (sheetMeta.category === 'EDICION_ESPECIAL') {
+          sheetMode = 'edicion_especial';
+        } else {
+          sheetMode = 'official';
+        }
+      }
+
+      let parsed = parseSheetRows(ws, allDogs.length, sheetName, customOverrides, sheetMode, effectiveFileName);
+
+      // Auto-detect Genograma on a per-sheet basis when 85%+ of its rows have no folio
+      if (
+        requestedMode === 'auto' &&
+        sheetMode !== 'genograma' &&
+        parsed.rows.length > 0 &&
+        !parsed.cols.reg &&
+        parsed.missingRegs >= Math.ceil(parsed.rows.length * 0.85)
+      ) {
+        parsed = parseSheetRows(ws, allDogs.length, sheetName, customOverrides, 'genograma', effectiveFileName);
+        anyAutoGenograma = true;
+        sheetMode = 'genograma';
+      }
+
+      if (parsed.rows.length > 0) {
+        if (!firstCols) firstCols = parsed.cols;
+        if (firstHeaders.length === 0 && parsed.headers.length > 0) firstHeaders = parsed.headers;
+        totalMissingRegs += parsed.missingRegs;
+        allDogs = allDogs.concat(parsed.rows);
+
+        const resolvedCat: TableCategory =
+          sheetMode === 'genograma'
+            ? 'GENOGRAMA'
+            : sheetMode === 'camada'
+            ? 'CAMADA'
+            : sheetMode === 'edicion_especial'
+            ? 'EDICION_ESPECIAL'
+            : parsed.meta.category;
+
+        tableBadges.push({
+          tableName: parsed.meta.tableName,
+          category: resolvedCat,
+          country: parsed.meta.country,
+          count: parsed.rows.length,
+        });
       }
     });
 
     if (allDogs.length === 0) {
       throw new Error('No se encontraron columnas o filas válidas en el archivo Excel (ej. Registro, Nombre, Microchip, Raza).');
     }
+
+    const activeMode: ImportMode =
+      requestedMode !== 'auto'
+        ? requestedMode
+        : tableBadges.length > 0 && tableBadges.every((t) => t.category === 'GENOGRAMA')
+        ? 'genograma'
+        : tableBadges.length === 1 && tableBadges[0].category === 'CAMADA'
+        ? 'camada'
+        : tableBadges.length === 1 && tableBadges[0].category === 'EDICION_ESPECIAL'
+        ? 'edicion_especial'
+        : 'auto';
+
+    setAutoDetectedGenograma(anyAutoGenograma);
+    setDetectedTables(tableBadges);
+    setImportMode(activeMode);
 
     const seenReg = new Set<string>();
     const dupRegs = new Set<string>();
@@ -543,9 +810,11 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     let missingBreed = 0;
 
     allDogs.forEach((d) => {
-      const regKey = d.regNumber.trim().toUpperCase();
-      if (seenReg.has(regKey)) dupRegs.add(regKey);
-      else seenReg.add(regKey);
+      const regKey = (d.regNumber || '').trim().toUpperCase();
+      if (regKey && !d.isGenogramRef) {
+        if (seenReg.has(regKey)) dupRegs.add(regKey);
+        else seenReg.add(regKey);
+      }
 
       const chipDigits = (d.microchip || '').replace(/\D/g, '');
       if (chipDigits.length >= 8) {
@@ -571,6 +840,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     setIsProcessing(true);
     setErrorMessage(null);
     setImportSuccess(null);
+    setCleanupNotice(null);
     setFileName(file.name);
 
     const reader = new FileReader();
@@ -586,7 +856,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         setSelectedSheet(initialChoice);
         setColumnOverrides({});
 
-        extractFromWorkbook(workbook, initialChoice, {});
+        extractFromWorkbook(workbook, initialChoice, {}, undefined, file.name);
       } catch (err: any) {
         console.error(err);
         setParsedDogs([]);
@@ -607,10 +877,22 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     setErrorMessage(null);
     setColumnOverrides({});
     try {
-      extractFromWorkbook(workbookState, choice, {});
+      extractFromWorkbook(workbookState, choice, {}, undefined, fileName);
     } catch (err: any) {
       setParsedDogs([]);
       setErrorMessage(err.message || 'Esta pestaña no contiene registros válidos.');
+    }
+  };
+
+  const handleImportModeChange = (nextMode: ImportMode) => {
+    setImportMode(nextMode);
+    setAutoDetectedGenograma(false);
+    if (!workbookState) return;
+    setErrorMessage(null);
+    try {
+      extractFromWorkbook(workbookState, selectedSheet, columnOverrides, nextMode, fileName);
+    } catch (err: any) {
+      setErrorMessage(err.message || 'No se pudo cambiar el modo de importación.');
     }
   };
 
@@ -620,7 +902,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     if (!workbookState) return;
     setErrorMessage(null);
     try {
-      extractFromWorkbook(workbookState, selectedSheet, nextOverrides);
+      extractFromWorkbook(workbookState, selectedSheet, nextOverrides, importMode, fileName);
     } catch (err: any) {
       setErrorMessage(err.message || 'No se pudo aplicar el mapeo seleccionado.');
     }
@@ -679,7 +961,9 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     setIsProcessing(true);
     setErrorMessage(null);
     setImportSuccess(null);
+    setCleanupNotice(null);
     try {
+      const committedMode = importMode;
       const res = await addDogsFromExcel(parsedDogs);
       if (res.supabaseSaved === 0) {
         setErrorMessage(
@@ -696,8 +980,9 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         );
       }
 
-      setImportSuccess(res.supabaseSaved);
+      setImportSuccess({ count: res.supabaseSaved, mode: committedMode, tables: detectedTables });
       setParsedDogs([]);
+      setDetectedTables([]);
       setWorkbookState(null);
       setSheetNames([]);
       setDetectedCols(null);
@@ -722,6 +1007,23 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       } catch (e) {}
     } catch (err: any) {
       setErrorMessage(err?.message || 'Error al guardar los ejemplares en la base de datos de Supabase.');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleCleanupTempFolios = async () => {
+    setConfirmCleanupOpen(false);
+    setIsProcessing(true);
+    setErrorMessage(null);
+    setCleanupNotice(null);
+    try {
+      const res = await cleanupTempFolios();
+      if (res.success) {
+        setCleanupNotice(`Se limpiaron ${res.deletedCount ?? tempFolioDogsCount} registros fantasma sin afectar los folios oficiales reales.`);
+      } else {
+        setErrorMessage(res.error || 'No se pudieron eliminar los folios temporales.');
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -804,12 +1106,12 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
           {/* Status Bar */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="p-3.5 rounded-xl bg-[#0D0D0D] border border-neutral-800 flex items-center justify-between">
-              <span className="text-xs text-neutral-400">Total en Base de Datos:</span>
+              <span className="text-xs text-neutral-400">Registros Oficiales:</span>
               <span className="text-sm font-bold font-mono text-white">{dogs.length} Ejemplares</span>
             </div>
             <div className="p-3.5 rounded-xl bg-[#0D0D0D] border border-neutral-800 flex items-center justify-between">
-              <span className="text-xs text-neutral-400">Registros en Nube:</span>
-              <span className="text-sm font-bold font-mono text-[#E7C888]">{totalCustomRecords} Ejemplares</span>
+              <span className="text-xs text-neutral-400">Base Genograma (Sin Folio):</span>
+              <span className="text-sm font-bold font-mono text-[#E7C888]">{genogramDogs.length} Nodos</span>
             </div>
             <div className="p-3.5 rounded-xl bg-[#0D0D0D] border border-neutral-800 flex items-center justify-between">
               <span className="text-xs text-neutral-400">Estado de Sincronización:</span>
@@ -818,6 +1120,58 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
               </span>
             </div>
           </div>
+
+          {tempFolioDogsCount > 0 && (
+            <div className="p-3.5 rounded-2xl bg-amber-950/50 border border-amber-500/70 text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <strong className="text-amber-300 block">
+                    Se detectaron {tempFolioDogsCount} registros con número automático temporal (INBR-TMP-* / INBR-EXCEL-*)
+                  </strong>
+                  <span className="text-[11px] text-amber-200/90">
+                    Si provienen de una base de Genograma anterior, puedes limpiarlos sin borrar ninguno de tus registros oficiales reales y volver a subir el Excel en modo Base de Genograma.
+                  </span>
+                </div>
+              </div>
+              {confirmCleanupOpen ? (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCleanupTempFolios}
+                    disabled={isProcessing}
+                    className="px-3.5 py-2 rounded-xl bg-red-600 text-white font-bold text-xs hover:bg-red-500 transition-colors disabled:opacity-50"
+                  >
+                    Confirmar limpieza ({tempFolioDogsCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCleanupOpen(false)}
+                    disabled={isProcessing}
+                    className="px-3 py-2 rounded-xl bg-neutral-800 text-neutral-300 font-semibold text-xs hover:bg-neutral-700 transition-colors disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmCleanupOpen(true)}
+                  disabled={isProcessing}
+                  className="px-3.5 py-2 rounded-xl bg-amber-500 text-black font-bold text-xs hover:bg-amber-400 transition-colors shrink-0 disabled:opacity-50"
+                >
+                  Limpiar {tempFolioDogsCount} temporales
+                </button>
+              )}
+            </div>
+          )}
+
+          {cleanupNotice && (
+            <div className="p-3.5 rounded-2xl bg-emerald-950/60 border border-emerald-500/70 text-emerald-200 text-xs flex items-center gap-2.5">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>{cleanupNotice}</span>
+            </div>
+          )}
 
           {/* Drag & Drop Upload Zone */}
           <div
@@ -847,7 +1201,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
               Arrastra y suelta tu archivo Excel (.xlsx, .xls o .csv) aquí
             </h4>
             <p className="text-xs text-neutral-400 max-w-md mx-auto mb-4 leading-relaxed">
-              O haz clic para explorar tus carpetas. Lee todas las hojas del archivo respetando la raza, microchip, folio y padres exactos de tu Excel.
+              O haz clic para explorar tus carpetas. Soporta tanto registros oficiales con folio como tablas de Genograma sin números INBR.
             </p>
 
             <button
@@ -866,10 +1220,14 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                 <CheckCircle2 className="w-6 h-6 sm:w-7 sm:h-7 text-emerald-400 shrink-0" />
                 <div>
                   <strong className="text-white block text-sm sm:text-base font-bold">
-                    ¡Se importaron y guardaron {importSuccess} registros a la base de datos oficial INBR!
+                    {importSuccess.mode === 'genograma'
+                      ? `¡Se guardaron ${importSuccess.count} nodos en la Base de Genograma SIN asignar folios INBR!`
+                      : `¡Se guardaron ${importSuccess.count} registros respetando sus nombres de tabla y países!`}
                   </strong>
                   <span className="text-neutral-300">
-                    Los datos han sido integrados con éxito. Puedes continuar subiendo más bases de datos Excel sin salirte de aquí.
+                    {importSuccess.tables.length > 0
+                      ? `Tablas integradas: ${importSuccess.tables.map((t) => `${t.tableName} (${t.country}, ${t.count})`).join(' • ')}. La búsqueda y los árboles genealógicos ya consultan todas las tablas automáticamente.`
+                      : 'Los datos han sido integrados con éxito en todas las búsquedas, árboles y certificados.'}
                   </span>
                 </div>
               </div>
@@ -926,6 +1284,74 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                 </div>
               )}
 
+              {/* Detected Tables / Names & Countries Badges */}
+              {detectedTables.length > 0 && (
+                <div className="p-3.5 rounded-2xl bg-[#0B0D10] border border-[#C9A86A]/40 space-y-2">
+                  <div className="text-[11px] font-bold text-[#FFE885] uppercase font-mono">
+                    Tablas guardadas conforme a su nombre y país:
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {detectedTables.map((tb, i) => (
+                      <span
+                        key={`${tb.tableName}-${i}`}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono font-bold ${
+                          tb.category === 'GENOGRAMA'
+                            ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-300'
+                            : tb.category === 'CAMADA'
+                            ? 'bg-sky-950/60 border-sky-500/60 text-sky-300'
+                            : tb.category === 'EDICION_ESPECIAL'
+                            ? 'bg-purple-950/60 border-purple-500/60 text-purple-300'
+                            : 'bg-[#1C160B] border-[#C9A86A]/60 text-[#FFE885]'
+                        }`}
+                      >
+                        {tb.tableName} • {tb.category.replace('_', ' ')} • {tb.country} ({tb.count})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Import Mode Switcher */}
+              <div className="p-3.5 rounded-2xl bg-[#100E0A] border border-[#C9A86A]/50 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#FFE885]">
+                    Clasificación de Base de Datos Excel:
+                  </span>
+                  {autoDetectedGenograma && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-950 border border-emerald-500/60 text-emerald-300 text-[10px] font-mono font-bold">
+                      Genograma detectado sin asignar folios INBR
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {(
+                    [
+                      ['auto', 'Automático por Nombre', 'Respeta el nombre de cada pestaña/país'],
+                      ['official', 'Registros Oficiales', 'Folios oficiales y verificación pública'],
+                      ['camada', 'Tabla Camada', 'Camadas registradas con sus padres'],
+                      ['edicion_especial', 'Edición Especial', 'Registros de Edición Especial'],
+                      ['genograma', 'Genograma (Sin Folios)', 'No inventa INBR; solo árbol genealógico'],
+                    ] as Array<[ImportMode, string, string]>
+                  ).map(([mKey, mTitle, mDesc]) => (
+                    <button
+                      key={mKey}
+                      type="button"
+                      onClick={() => handleImportModeChange(mKey)}
+                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                        importMode === mKey
+                          ? mKey === 'genograma'
+                            ? 'bg-emerald-950/60 border-emerald-500 text-white shadow'
+                            : 'bg-[#1E180C] border-[#D4AF37] text-white shadow'
+                          : 'bg-black/40 border-neutral-800 text-neutral-400 hover:border-neutral-700'
+                      }`}
+                    >
+                      <strong className="block text-[11px]">{mTitle}</strong>
+                      <span className="text-[10px] text-neutral-400 block leading-tight mt-0.5">{mDesc}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Detected Column Mapping Summary + Manual Mapper + Sample Row 1 */}
               {detectedCols && (
                 <div className="p-3.5 rounded-2xl bg-[#0B120F] border border-emerald-700/40 text-[11px] space-y-2.5">
@@ -944,7 +1370,12 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                     )}
                   </div>
                   <div className="flex flex-wrap gap-2 text-neutral-300 font-mono">
-                    <span>Registro: <strong className={detectedCols.reg ? 'text-white' : 'text-rose-400'}>{detectedCols.reg || 'NO DETECTADA'}</strong></span>
+                    <span>
+                      Registro:{' '}
+                      <strong className={detectedCols.reg ? 'text-white' : importMode === 'genograma' ? 'text-emerald-400' : 'text-rose-400'}>
+                        {detectedCols.reg || (importMode === 'genograma' ? 'NO REQUERIDO (GENOGRAMA)' : 'NO DETECTADA')}
+                      </strong>
+                    </span>
                     <span>•</span>
                     <span>Microchip: <strong className={detectedCols.chip ? 'text-white' : 'text-amber-400'}>{detectedCols.chip || 'NO DETECTADA'}</strong></span>
                     <span>•</span>
@@ -1010,7 +1441,12 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                   {parsedDogs[0] && (
                     <div className="pt-1.5 border-t border-emerald-900/60 text-[11px] font-mono text-neutral-300 flex flex-wrap gap-x-3 gap-y-1">
                       <span className="text-emerald-400 font-bold">Ejemplo fila #1:</span>
-                      <span>Folio: <strong className="text-[#E7C888]">{parsedDogs[0].regNumber}</strong></span>
+                      <span>
+                        Folio:{' '}
+                        <strong className="text-[#E7C888]">
+                          {parsedDogs[0].regNumber || 'SIN FOLIO (SOLO GENOGRAMA)'}
+                        </strong>
+                      </span>
                       <span>Nombre: <strong className="text-white">{parsedDogs[0].name}</strong></span>
                       <span>Raza: <strong className="text-white">{parsedDogs[0].breed}</strong></span>
                       <span>Chip: <strong className="text-white">{parsedDogs[0].microchip || '—'}</strong></span>
@@ -1021,18 +1457,32 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                 </div>
               )}
 
-              {missingRegCount > 0 && (
-                <div className="p-3.5 rounded-2xl bg-amber-950/60 border border-amber-500/70 text-amber-200 text-xs flex items-start gap-2.5">
-                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              {importMode === 'genograma' ? (
+                <div className="p-3.5 rounded-2xl bg-emerald-950/50 border border-emerald-500/70 text-emerald-200 text-xs flex items-start gap-2.5">
+                  <Dna className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                   <div>
-                    <strong className="block text-amber-300">
-                      Aviso: {missingRegCount} filas no tenían número de registro detectado (quedarán como SIN-FOLIO-... o INBR-TMP-...)
+                    <strong className="block text-emerald-300">
+                      Modo Base Genograma Activo ({parsedDogs.length} filas) — No se asignará ningún número INBR automático
                     </strong>
-                    <span className="text-[11px] text-amber-200/90">
-                      Si el folio de tus ejemplares está en otra columna (ej. POB10001, SH10001, F110369), asegúrate de que el encabezado diga "FOLIO" o "REGISTRO" para que se puedan buscar por folio.
+                    <span className="text-[11px] text-emerald-200/90">
+                      Las filas sin folio quedarán guardadas exclusivamente como nodos genealógicos para que los árboles de 4-8 generaciones y certificados jalen su ascendencia y descendencia sin contaminar la numeración oficial.
                     </span>
                   </div>
                 </div>
+              ) : (
+                missingRegCount > 0 && (
+                  <div className="p-3.5 rounded-2xl bg-amber-950/60 border border-amber-500/70 text-amber-200 text-xs flex items-start gap-2.5">
+                    <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="block text-amber-300">
+                        Aviso: {missingRegCount} filas no tenían folio de registro y se guardarán SIN asignar número INBR (como referencia de Genograma o SIN-FOLIO-Chip)
+                      </strong>
+                      <span className="text-[11px] text-amber-200/90">
+                        Si esta planilla es solo un Genograma, puedes confirmar así o activar "Base de Genograma" arriba. Si sí tiene folios INBR, selecciona la columna en "Ajustar Mapeo Manual".
+                      </span>
+                    </div>
+                  </div>
+                )
               )}
 
               {missingBreedCount > 0 && (
@@ -1090,8 +1540,14 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                   disabled={isProcessing}
                   className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-black bg-gold-gradient hover:brightness-110 active:scale-95 shadow-xl transition-all disabled:opacity-60"
                 >
-                  <Database className="w-4 h-4" />
-                  <span>{isProcessing ? 'Guardando...' : `Integrar ${parsedDogs.length} Ejemplares a la Base Oficial`}</span>
+                  {importMode === 'genograma' ? <Dna className="w-4 h-4" /> : <Database className="w-4 h-4" />}
+                  <span>
+                    {isProcessing
+                      ? 'Guardando...'
+                      : importMode === 'genograma'
+                      ? `Guardar ${parsedDogs.length} Nodos en Base Genograma (Sin Folios INBR)`
+                      : `Integrar ${parsedDogs.length} Ejemplares a la Base Oficial`}
+                  </span>
                 </button>
               </div>
 
@@ -1100,6 +1556,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                   <thead className="bg-[#141414] text-neutral-400 font-mono uppercase tracking-wider sticky top-0 border-b border-neutral-800">
                     <tr>
                       <th className="py-2.5 px-3">#</th>
+                      <th className="py-2.5 px-3">Tabla / País</th>
                       <th className="py-2.5 px-3">N° Registro</th>
                       <th className="py-2.5 px-3">Microchip</th>
                       <th className="py-2.5 px-3">Nombre Ejemplar</th>
@@ -1113,7 +1570,21 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                     {parsedDogs.slice(0, 100).map((dog, idx) => (
                       <tr key={idx} className="hover:bg-[#1a1711] transition-colors">
                         <td className="py-2 px-3 text-neutral-500 font-mono">{idx + 1}</td>
-                        <td className="py-2 px-3 font-mono font-bold text-[#E7C888]">{dog.regNumber}</td>
+                        <td className="py-2 px-3 font-mono text-[10px] text-neutral-300">
+                          <span className="block font-bold text-[#E7C888] truncate max-w-[140px]">
+                            {dog.sourceTable || 'TABLA INBR'}
+                          </span>
+                          <span className="text-neutral-400">{dog.country || 'México'}</span>
+                        </td>
+                        <td className="py-2 px-3 font-mono font-bold">
+                          {dog.regNumber ? (
+                            <span className="text-[#E7C888]">{dog.regNumber}</span>
+                          ) : (
+                            <span className="inline-block px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-600/50 text-emerald-300 text-[10px]">
+                              SIN FOLIO (GENOGRAMA)
+                            </span>
+                          )}
+                        </td>
                         <td className="py-2 px-3 font-mono text-neutral-400">{dog.microchip || '—'}</td>
                         <td className="py-2 px-3 font-bold text-white">{dog.name}</td>
                         <td className={`py-2 px-3 ${dog.breed === 'SIN ESPECIFICAR' ? 'text-amber-400 font-bold' : 'text-neutral-300'}`}>
@@ -1153,29 +1624,49 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
 
         {/* Modal Bottom Controls */}
         <div className="p-4 bg-[#141414] border-t border-neutral-800 flex items-center justify-between">
-          {dogs.length > 0 ? (
-            <button
-              type="button"
-              onClick={async () => {
-                if (confirm('¿ESTÁS SEGURO? Esto vaciará por completo TODOS los perros y registros de la base de datos en Supabase para dejarla en ceros.')) {
-                  setIsProcessing(true);
-                  const res = await clearAllDogs();
-                  setIsProcessing(false);
-                  if (res.success) {
-                    setParsedDogs([]);
-                    setImportSuccess(null);
-                    setErrorMessage(null);
-                  } else {
-                    setErrorMessage(res.error || 'No se pudo vaciar la base de datos.');
-                  }
-                }
-              }}
-              disabled={isProcessing}
-              className="text-xs text-rose-400 hover:text-rose-300 transition-colors flex items-center gap-1.5 disabled:opacity-50"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Vaciar toda la base de datos</span>
-            </button>
+          {dogs.length > 0 || genogramDogs.length > 0 ? (
+            confirmClearAllOpen ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setConfirmClearAllOpen(false);
+                    setIsProcessing(true);
+                    const res = await clearAllDogs();
+                    setIsProcessing(false);
+                    if (res.success) {
+                      setParsedDogs([]);
+                      setImportSuccess(null);
+                      setErrorMessage(null);
+                    } else {
+                      setErrorMessage(res.error || 'No se pudo vaciar la base de datos.');
+                    }
+                  }}
+                  disabled={isProcessing}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-500 disabled:opacity-50"
+                >
+                  Confirmar vaciado total
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearAllOpen(false)}
+                  disabled={isProcessing}
+                  className="px-3 py-1.5 rounded-lg bg-neutral-800 text-neutral-300 text-xs font-semibold hover:bg-neutral-700"
+                >
+                  Cancelar
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClearAllOpen(true)}
+                disabled={isProcessing}
+                className="text-xs text-rose-400 hover:text-rose-300 transition-colors flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Vaciar toda la base de datos</span>
+              </button>
+            )
           ) : (
             <div />
           )}

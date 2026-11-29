@@ -99,7 +99,7 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
   onCleanBackgroundModeChange,
   onSaveToSupabase,
 }) => {
-  const { dogs: allRegistryDogs } = useRegistry();
+  const { allPedigreeDogs: allRegistryDogs } = useRegistry();
   const [docMode, setDocMode] = useState<'certificate_front' | 'certificate_back' | 'pvc'>('certificate_front');
   const [selectedDogIndex, setSelectedDogIndex] = useState<number>(0);
   const [selectedField, setSelectedField] = useState<string>('dogNameOffset');
