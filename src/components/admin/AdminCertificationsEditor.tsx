@@ -91,7 +91,7 @@ export const AdminCertificationsEditor: React.FC<AdminCertificationsEditorProps>
     const newCert: DynamicCertificationItem = {
       id: `cert-${Date.now()}`,
       title: 'Nueva Certificación Oficial',
-      desc: 'Descripción detallada de la validez notarial y requisitos de homologación.',
+      desc: 'Descripción detallada de la validez oficial y requisitos de homologación.',
       badge: 'VALIDEZ INTERNACIONAL',
     };
     onCertificationsChange([...certificationsList, newCert]);
@@ -209,7 +209,7 @@ export const AdminCertificationsEditor: React.FC<AdminCertificationsEditorProps>
             </div>
 
             <p className="text-[10px] text-neutral-400 font-mono">
-              💡 Formato admitido: Documento PDF con sello notarial INBR de hasta 50MB.
+              💡 Formato admitido: Documento PDF con sello oficial INBR de hasta 50MB.
             </p>
           </div>
         ) : (

@@ -455,7 +455,7 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
             </div>
 
             <p className="text-xs text-neutral-300 mb-4 leading-relaxed">
-              Introduce la clave notarial de administrador para desbloquear la edición en vivo de textos, títulos e imágenes de la web.
+              Introduce la clave oficial de administrador para desbloquear la edición en vivo de textos, títulos e imágenes de la web.
             </p>
 
             {passwordError && (
@@ -555,7 +555,7 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                 { id: 'team', label: '4. Equipo Directivo & Jueces' },
                 { id: 'fame', label: '5. Salón de la Fama' },
                 { id: 'events', label: '6. Eventos & Circuitos' },
-                { id: 'contact', label: '7. Contacto & Notarías' },
+                { id: 'contact', label: '7. Contacto & Sedes' },
                 { id: 'sections', label: '8. Secciones Visibles' },
               ].map((tab) => (
                 <button
@@ -630,7 +630,7 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
 
                   <div>
                     <label className="text-[10px] font-mono uppercase font-bold text-[#FFE885] block mb-1">
-                      Aviso Notarial en Banner Superior:
+                      Aviso Oficial en Banner Superior:
                     </label>
                     <input
                       type="text"
@@ -1477,7 +1477,7 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
 
                   <div>
                     <label className="text-[10px] font-mono uppercase font-bold text-[#FFE885] block mb-1">
-                      Sedes Notariales Centrales:
+                      Sedes Oficiales Centrales:
                     </label>
                     <input
                       type="text"
@@ -1511,7 +1511,7 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                     {[
                       { key: 'hero', label: '1. Portada (Hero)' },
                       { key: 'aboutUs', label: '2. Quiénes Somos' },
-                      { key: 'threeCards', label: '3. Tarjetas Notariales' },
+                      { key: 'threeCards', label: '3. Tarjetas Oficiales' },
                       { key: 'team', label: '4. Directiva / Jueces' },
                       { key: 'bullBreeds', label: '5. Razas Oficiales' },
                       { key: 'specialEdition', label: '6. Edición Especial' },
@@ -1521,10 +1521,9 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                       { key: 'champions', label: '10. Campeones' },
                       { key: 'verification', label: '11. Verificación' },
                       { key: 'hallOfFame', label: '12. Salón de la Fama' },
-                      { key: 'liveLitter', label: '13. Camada en Vivo' },
-                      { key: 'forms', label: '14. Formularios' },
-                      { key: 'certifications', label: '15. Certificaciones' },
-                      { key: 'contact', label: '16. Contacto' },
+                      { key: 'forms', label: '13. Formularios' },
+                      { key: 'certifications', label: '14. Certificaciones' },
+                      { key: 'contact', label: '15. Contacto' },
                     ].map((item) => {
                       const isVisible = (content.sectionVisibility as any)?.[item.key] !== false;
                       return (

@@ -20,6 +20,7 @@ export interface DogRecord {
   titles: string[];
   imageUrl: string;
   status: 'ACTIVE_VALIDATED' | 'CHAMPION' | 'PENDING';
+  extraFields?: Record<string, string>;
   genogram?: {
     sire: {
       name: string;

@@ -206,7 +206,7 @@ export const VisualLiveSectionEditor: React.FC<VisualLiveSectionEditorProps> = (
             { id: 'breeds', label: '🐕 Nuestras Razas Oficiales (Multi-Razas)' },
             { id: 'hero', label: '👑 Portada & Hero Principal' },
             { id: 'about', label: '🏢 Quiénes Somos & Misión' },
-            { id: 'certifications', label: '📜 Certificaciones Notariales' },
+            { id: 'certifications', label: '📜 Certificaciones Oficiales' },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -610,7 +610,7 @@ export const VisualLiveSectionEditor: React.FC<VisualLiveSectionEditorProps> = (
       )}
 
       {/* ========================================================================= */}
-      {/* SECCIÓN 4: CERTIFICACIONES NOTARIALES                                     */}
+      {/* SECCIÓN 4: CERTIFICACIONES OFICIALES                                      */}
       {/* ========================================================================= */}
       {activeSection === 'certifications' && (
         <div className="space-y-6 p-6 sm:p-8 rounded-3xl bg-[#080808] border-2 border-[#D4AF37]/40 shadow-2xl">

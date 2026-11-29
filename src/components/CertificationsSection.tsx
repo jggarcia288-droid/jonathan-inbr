@@ -1,15 +1,14 @@
 import React from 'react';
-import { useTranslation } from '../context/LanguageContext';
 import { useDynamicContent } from '../utils/dynamicContent';
-import { Award, ArrowRightLeft, BadgeCheck, Users, CheckCircle2, ShieldCheck, Sparkles } from 'lucide-react';
+import { Award, ArrowRightLeft, BadgeCheck, Users, CheckCircle2, ShieldCheck, ArrowRight } from 'lucide-react';
 
 export const CertificationsSection: React.FC = () => {
-  const { t } = useTranslation();
   const { content } = useDynamicContent();
 
   const certifications = [
     {
       id: 'f1',
+      tramiteTab: 'f1' as const,
       icon: Award,
       badge: 'TRÁMITE FUNDACIONAL',
       title: 'F1 INICIAL',
@@ -21,38 +20,49 @@ export const CertificationsSection: React.FC = () => {
     },
     {
       id: 'homologacion',
+      tramiteTab: 'homologation' as const,
       icon: ArrowRightLeft,
       badge: 'VALIDEZ INTERNACIONAL',
       title: 'HOMOLOGACIÓN',
       subtitle: 'Transferencia de Otros Clubes a INBR',
       accent: 'border-emerald-500/50',
       glow: 'shadow-[0_0_25px_rgba(16,185,129,0.2)]',
-      whatIs: 'Es el proceso técnico-jurídico mediante el cual INBR convalida y reconoce oficialmente el pedigrí o certificado de registro emitido por otros registros caninos (como ABKC, UKC, FCI, AKC, IBC, etc.).',
-      whatFor: 'Sirve para incorporar a tu ejemplar al circuito mundial INBR sin perder sus generaciones anteriores ni sus títulos de campeonato conquistados, otorgándole validez notarial y derecho a competir en todos nuestros shows y exposiciones oficiales.',
+      whatIs: 'Es el proceso técnico y oficial mediante el cual INBR convalida y reconoce oficialmente el pedigrí o certificado de registro emitido por otros registros caninos (como ABKC, UKC, FCI, AKC, IBC, etc.).',
+      whatFor: 'Sirve para incorporar a tu ejemplar al circuito mundial INBR sin perder sus generaciones anteriores ni sus títulos de campeonato conquistados, otorgándole validez oficial y derecho a competir en todos nuestros shows y exposiciones oficiales.',
     },
     {
       id: 'permanente',
+      tramiteTab: 'permanent' as const,
       icon: BadgeCheck,
       badge: 'TÍTULO DEFINITIVO VITALICIO',
       title: 'REGISTRO PERMANENTE',
-      subtitle: 'Certificación Notarial Adulta Vitalicia',
+      subtitle: 'Certificación Oficial Adulta Vitalicia',
       accent: 'border-[#FFDF73]',
       glow: 'shadow-[0_0_30px_rgba(255,223,115,0.3)]',
       whatIs: 'Es el título de propiedad definitiva y consagración genealógica vitalicia que se otorga al ejemplar una vez alcanzada la madurez morfológica e inspeccionado su microchip oficial.',
-      whatFor: 'Sirve para sellar para siempre los derechos de reproducción certificada, emitir el certificado final en papel moneda de seguridad con código QR criptográfico inmutable, y asegurar el valor legal y comercial más alto en el mercado canino mundial.',
+      whatFor: 'Sirve para sellar para siempre los derechos de reproducción certificada, emitir el certificado final en papel moneda de seguridad con código QR criptográfico inmutable, y asegurar el respaldo oficial más alto en el mercado canino mundial.',
     },
     {
       id: 'camada',
+      tramiteTab: 'litter' as const,
       icon: Users,
       badge: 'AUDITORÍA FÍSICA EN VIVO',
       title: 'REGISTRO DE CAMADA',
       subtitle: 'Acta de Nacimiento Verificada en Vivo',
       accent: 'border-rose-500/50',
       glow: 'shadow-[0_0_25px_rgba(244,63,94,0.2)]',
-      whatIs: 'Es la certificación en tiempo real del nacimiento de una camada auditada mediante transmisión de cámara directa (sin fotos falsas ni videos guardados de galería).',
+      whatIs: 'Es la certificación en tiempo real del nacimiento de una camada auditada mediante transmisión de cámara directa al momento de llenar tu trámite en línea (sin fotos falsas ni videos guardados de galería).',
       whatFor: 'Sirve para garantizar con certeza absoluta del 100% la paternidad y maternidad física de los cachorros junto a la madre amamantando, erradicando el fraude genético y entregando a cada cachorro su microchip y certificado antes de salir del criadero.',
     },
   ];
+
+  const handleOpenTramite = (tab: 'f1' | 'permanent' | 'homologation' | 'litter') => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('inbr:open-tramite', { detail: { tab } }));
+      const el = document.getElementById('formularios');
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
 
   return (
     <section id="certificaciones" className="py-20 bg-[#050505] relative border-t border-b border-[#D4AF37]/25">
@@ -70,6 +80,9 @@ export const CertificationsSection: React.FC = () => {
           </h2>
           <p className="text-neutral-300 text-sm sm:text-base leading-relaxed">
             {content.certificationsSubtitle || 'Conoce cada uno de los trámites y avales oficiales de INBR: qué representan y para qué sirven a tu criadero.'}
+          </p>
+          <p className="text-xs text-amber-300/95 font-medium mt-3">
+            Aviso de costos: El pago del trámite no incluye envío físico de documentos; los precios y costos generales varían según el país.
           </p>
         </div>
 
@@ -122,14 +135,19 @@ export const CertificationsSection: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="pt-6 mt-6 border-t border-neutral-800/80 flex items-center justify-between text-xs">
-                  <span className="text-neutral-400 font-mono text-[11px]">
-                    INBR CERTIFICATE PROTOCOL
-                  </span>
+                <div className="pt-6 mt-6 border-t border-neutral-800/80 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="flex items-center gap-1.5 text-emerald-400 font-semibold text-[11px]">
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Emisión Notariada Oficial</span>
+                    <span>Emisión Oficial INBR</span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => handleOpenTramite(item.tramiteTab)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gold-gradient text-black font-black text-xs hover:brightness-110 active:scale-95 transition-all shadow cursor-pointer"
+                  >
+                    <span>Iniciar Trámite en Línea</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             );

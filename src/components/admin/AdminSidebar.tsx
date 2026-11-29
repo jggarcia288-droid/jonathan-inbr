@@ -17,7 +17,8 @@ import {
   Lock,
   Layers,
   FileSpreadsheet,
-  Rocket
+  Rocket,
+  Inbox
 } from 'lucide-react';
 import { useDynamicContent } from '../../utils/dynamicContent';
 
@@ -25,6 +26,7 @@ export type AdminTabKey =
   | 'visual_editor'
   | 'designer'
   | 'excel_database'
+  | 'tramites'
   | 'generator'
   | 'directiva'
   | 'judges'
@@ -144,6 +146,14 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           badgeColor: 'bg-emerald-600 text-white font-bold',
         },
         {
+          id: 'tramites' as AdminTabKey,
+          label: 'Trámites en Línea Recibidos',
+          shortLabel: 'Trámites Web',
+          icon: Inbox,
+          badge: 'Online',
+          badgeColor: 'bg-emerald-600 text-white font-bold',
+        },
+        {
           id: 'search' as AdminTabKey,
           label: 'Buscador & Registros Supabase',
           shortLabel: 'Buscador',
@@ -213,6 +223,14 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           icon: FileText,
           badge: 'Oficial',
           badgeColor: 'bg-[#D4AF37] text-black',
+        },
+        {
+          id: 'tramites' as AdminTabKey,
+          label: 'Trámites en Línea Recibidos',
+          shortLabel: 'Trámites Web',
+          icon: Inbox,
+          badge: 'Online',
+          badgeColor: 'bg-emerald-600 text-white font-bold',
         },
         {
           id: 'search' as AdminTabKey,

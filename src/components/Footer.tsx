@@ -106,8 +106,21 @@ export const Footer: React.FC = () => {
                 </a>
               </li>
               <li>
-                <a href="#camada-vivo" className="hover:text-[#C9A86A] transition-colors text-rose-300">
-                  Registro de Camada en Vivo
+                <a
+                  href="#formularios"
+                  onClick={() => window.dispatchEvent(new CustomEvent('inbr:open-tramite', { detail: { tab: 'litter' } }))}
+                  className="hover:text-[#C9A86A] transition-colors text-rose-300"
+                >
+                  Trámite de Camada (Cámara en Vivo)
+                </a>
+              </li>
+              <li>
+                <a
+                  href="#formularios"
+                  onClick={() => window.dispatchEvent(new CustomEvent('inbr:open-tramite', { detail: { tab: 'owner_change' } }))}
+                  className="hover:text-[#C9A86A] transition-colors"
+                >
+                  Cambio de Propietario en Línea
                 </a>
               </li>
               <li>
@@ -121,8 +134,12 @@ export const Footer: React.FC = () => {
                 </a>
               </li>
               <li>
-                <a href="#formularios" className="hover:text-[#C9A86A] transition-colors">
-                  Formulario F1 & Homologaciones
+                <a
+                  href="#formularios"
+                  onClick={() => window.dispatchEvent(new CustomEvent('inbr:open-tramite', { detail: { tab: 'f1' } }))}
+                  className="hover:text-[#C9A86A] transition-colors"
+                >
+                  Inicial F1, Permanente & Homologaciones
                 </a>
               </li>
             </ul>

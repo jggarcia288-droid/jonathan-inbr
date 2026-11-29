@@ -16,7 +16,6 @@ import { UpcomingEventsSection } from './components/UpcomingEventsSection';
 import { ChampionsPointsSection } from './components/ChampionsPointsSection';
 import { VerificationSection } from './components/VerificationSection';
 import { HallOfFameSection } from './components/HallOfFameSection';
-import { LiveLitterRegistrationSection } from './components/LiveLitterRegistrationSection';
 import { FormsAndGenogramSection } from './components/FormsAndGenogramSection';
 import { CertificationsSection } from './components/CertificationsSection';
 import { ContactSection } from './components/ContactSection';
@@ -64,6 +63,17 @@ function MainApp() {
     }
   };
 
+  const openFormsTab = (tab: 'f1' | 'permanent' | 'homologation' | 'litter' | 'owner_change' | 'genogram') => {
+    if (tab === 'genogram') {
+      scrollToSection('verificacion');
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('inbr:open-tramite', { detail: { tab } }));
+    }
+    setTimeout(() => scrollToSection('formularios'), 50);
+  };
+
   // Deep linking and scanned QR Code handling on mount and history changes
   React.useEffect(() => {
     const handleUrlQuery = () => {
@@ -100,6 +110,10 @@ function MainApp() {
         setTimeout(() => {
           scrollToSection('verificacion');
         }, 250);
+      } else if (hash.includes('camada') || hash.includes('litter') || hash.includes('vivo')) {
+        openFormsTab('litter');
+      } else if (hash.includes('cambio') || hash.includes('propietario')) {
+        openFormsTab('owner_change');
       }
     };
 
@@ -152,7 +166,7 @@ function MainApp() {
     } else if (actionType === 'VIEW_BREEDERS') {
       scrollToSection('criadores');
     } else if (actionType === 'VIEW_LITTER') {
-      scrollToSection('camada-vivo');
+      openFormsTab('litter');
     }
   };
 
@@ -161,7 +175,7 @@ function MainApp() {
       {/* Navbar with Instant Flag Switcher & Live Notifications */}
       <Navbar
         onOpenVerify={() => scrollToSection('verificacion')}
-        onOpenRegister={() => scrollToSection('formularios')}
+        onOpenRegister={() => openFormsTab('f1')}
         onOpenExcelImporter={() => setExcelImporterOpen(true)}
         onOpenAdminPanel={() => setAdminPanelOpen(true)}
         onOpenRepresentativePanel={() => setRepresentativePanelOpen(true)}
@@ -172,8 +186,8 @@ function MainApp() {
       {content.sectionVisibility?.hero !== false && (
         <HeroBloodData
           onSearchRegistry={handleSearchRegistry}
-          onGoToLiveCamada={() => scrollToSection('camada-vivo')}
-          onGoToForms={() => scrollToSection('formularios')}
+          onGoToLiveCamada={() => openFormsTab('litter')}
+          onGoToForms={() => openFormsTab('f1')}
         />
       )}
 
@@ -232,14 +246,12 @@ function MainApp() {
         <TeamSection onOpenAdminPanel={() => setAdminPanelOpen(true)} />
       )}
 
-      {/* 12. Registro y Formularios (F1, Camada en Vivo, Homologación, Árbol) */}
+      {/* 12. Trámites en Línea y Formularios (F1, Permanente, Homologación, Camada con Cámara y Cambio de Propietario) */}
       {content.sectionVisibility?.forms !== false && (
         <FormsAndGenogramSection
-          onOpenCertificate={(dog) => setSelectedDogForModal(dog)}
           onOpenAdminPanel={() => setAdminPanelOpen(true)}
         />
       )}
-      {content.sectionVisibility?.liveLitter !== false && <LiveLitterRegistrationSection />}
 
       {/* 13. Directorio de Criadores con Buscador Oficial */}
       {content.sectionVisibility?.breeders !== false && <BreedersDirectorySection />}

@@ -515,7 +515,7 @@ export const DEFAULT_DYNAMIC_CONTENT: DynamicContentConfig = {
     {
       id: 'br-4',
       name: 'English Bulldog',
-      variety: 'Standard Notariado',
+      variety: 'Standard Oficial',
       standard: 'Cabeza masiva simétrica, hombros amplios y marcha cadenciosa.',
       image: BREED_IMAGES.englishBulldog,
     },
@@ -572,8 +572,8 @@ export const DEFAULT_DYNAMIC_CONTENT: DynamicContentConfig = {
   certificationsList: [
     {
       id: 'cert-1',
-      title: 'Certificación Genética Notariada de Pedigrí (4 y 8 Gen)',
-      desc: 'Emisión oficial con validación criptográfica QR, firma holográfica y trazabilidad notarial ante el consejo INBR.',
+      title: 'Certificación Genética Oficial de Pedigrí (4 y 8 Gen)',
+      desc: 'Emisión oficial con validación criptográfica QR, firma holográfica y trazabilidad oficial ante el consejo INBR.',
       badge: 'VALIDEZ INTERNACIONAL',
     },
     {
@@ -970,7 +970,7 @@ export const DEFAULT_DYNAMIC_CONTENT: DynamicContentConfig = {
       image: BREED_IMAGES.apbt,
     },
   ],
-  racialStandardsTitle: 'Estándares Raciales Oficiales Notariados',
+  racialStandardsTitle: 'Estándares Raciales Oficiales',
   racialStandardsSubtitle: 'Descarga y consulta los manuales morfológicos aprobados ante el Comité Cinológico Internacional.',
   specialEditionTitle: 'Edición Especial: Preservación & Tipicidad',
   specialEditionSubtitle: 'Líneas exclusivas que representan el pináculo de la conformación corporal y la salud genética.',
@@ -987,17 +987,17 @@ export const DEFAULT_DYNAMIC_CONTENT: DynamicContentConfig = {
   // Campeones & Verificación
   championsTitle: 'Tabla de Puntuación & Campeones Oficiales',
   championsSubtitle: 'Ranking por puntos de exposición acumulados para la obtención del título Champion (CH) y Grand Champion (GR CH).',
-  verificationTitle: 'Consulta Segura de Autenticidad Notarial',
-  verificationSubtitle: 'Ingresa el folio oficial o microchip ISO para consultar el estado de validez notarial y acceder a la documentación autorizada del ejemplar.',
+  verificationTitle: 'Consulta Segura de Autenticidad Oficial',
+  verificationSubtitle: 'Ingresa el folio oficial o microchip ISO para consultar el estado de validez oficial y acceder a la documentación autorizada del ejemplar.',
 
   // Camadas & Formularios
   liveLitterTitle: 'Registro de Camada en Vivo con Validación de Cámara',
   liveLitterSubtitle: 'Módulo de auditoría audiovisual obligatorio para certificar la lactancia y el conteo exacto de cachorros recién nacidos.',
-  formsTitle: 'Trámites Notariales, Homologaciones & Genograma',
-  formsSubtitle: 'Emisión de registros F1, homologación con otros registros reconocidos y consulta de genograma de 4 generaciones.',
+  formsTitle: 'Trámites en Línea, Homologaciones & Registros INBR',
+  formsSubtitle: 'Emisión de registros F1, permanente, homologación con otros clubes reconocidos, camada y cambio de propietario.',
 
   // Certificaciones & Contacto
-  certificationsTitle: 'Certificaciones Notariales & Avales Internacionales',
+  certificationsTitle: 'Certificaciones Oficiales & Avales Internacionales',
   certificationsSubtitle: 'Sellos de autenticidad criptográfica y respaldo de confederaciones cinológicas aliadas.',
   contactTitle: 'Oficinas Centrales & Contacto Directo',
   contactSubtitle: 'Comunícate con nuestra secretaría general o coordinadores de zona para resolver cualquier consulta de registro o evento.',
@@ -1062,7 +1062,7 @@ export const DEFAULT_DYNAMIC_CONTENT: DynamicContentConfig = {
 
   // Mi Perfil
   profileTitle: 'Mi Perfil de Criador & Propietario',
-  profileSubtitle: 'Consulta tus ejemplares notariados, descarga de certificados digitales, credenciales PVC y seguimiento de trámites.',
+  profileSubtitle: 'Consulta tus ejemplares oficiales, descarga de certificados digitales, credenciales PVC y seguimiento de trámites.',
   profileBadge: 'PORTAL DE AFILIADO & AUTENTICACIÓN',
 
   // Footer
@@ -1306,9 +1306,25 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
     return img || '';
   };
 
-  const cleanBreedTerm = (text?: string) => {
+  const cleanOfficialTerm = (text?: string) => {
     if (!text) return '';
     return text
+      .replace(/notariado\s*y\s*registrado/gi, 'oficial y registrado')
+      .replace(/notariados/gi, 'oficiales')
+      .replace(/notariadas/gi, 'oficiales')
+      .replace(/notariado/gi, 'oficial')
+      .replace(/notariada/gi, 'oficial')
+      .replace(/notariales/gi, 'oficiales')
+      .replace(/notarial/gi, 'oficial')
+      .replace(/notarios/gi, 'oficiales')
+      .replace(/notario/gi, 'oficial')
+      .replace(/notarías/gi, 'oficinas')
+      .replace(/notaría/gi, 'oficina');
+  };
+
+  const cleanBreedTerm = (text?: string) => {
+    if (!text) return '';
+    return cleanOfficialTerm(text)
       .replace(/Exotic\s*Bully/gi, 'Exotic Bull')
       .replace(/Nano\s*Bully/gi, 'Nano Bull')
       .replace(/Clean\s*Exotic/gi, 'Exotic Bull')
@@ -1330,7 +1346,7 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
   const cleanOverrides: Record<string, string> = {};
   Object.entries(rawOverrides).forEach(([k, v]) => {
     if (!isMauro(k) && !isMauro(String(v))) {
-      cleanOverrides[k] = v;
+      cleanOverrides[k] = cleanOfficialTerm(String(v));
     }
   });
 
@@ -1373,6 +1389,30 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
 
   return {
     ...config,
+    bannerNotice: cleanOfficialTerm(config.bannerNotice),
+    heroBadge: cleanOfficialTerm(config.heroBadge),
+    heroSubtitle: cleanOfficialTerm(config.heroSubtitle),
+    racialStandardsTitle: cleanOfficialTerm(config.racialStandardsTitle) || DEFAULT_DYNAMIC_CONTENT.racialStandardsTitle,
+    racialStandardsSubtitle: cleanOfficialTerm(config.racialStandardsSubtitle) || DEFAULT_DYNAMIC_CONTENT.racialStandardsSubtitle,
+    verificationTitle: cleanOfficialTerm(config.verificationTitle) || DEFAULT_DYNAMIC_CONTENT.verificationTitle,
+    verificationSubtitle: cleanOfficialTerm(config.verificationSubtitle) || DEFAULT_DYNAMIC_CONTENT.verificationSubtitle,
+    formsTitle: cleanOfficialTerm(config.formsTitle) || DEFAULT_DYNAMIC_CONTENT.formsTitle,
+    formsSubtitle: cleanOfficialTerm(config.formsSubtitle) || DEFAULT_DYNAMIC_CONTENT.formsSubtitle,
+    certificationsTitle: cleanOfficialTerm(config.certificationsTitle) || DEFAULT_DYNAMIC_CONTENT.certificationsTitle,
+    certificationsSubtitle: cleanOfficialTerm(config.certificationsSubtitle) || DEFAULT_DYNAMIC_CONTENT.certificationsSubtitle,
+    profileSubtitle: cleanOfficialTerm(config.profileSubtitle) || DEFAULT_DYNAMIC_CONTENT.profileSubtitle,
+    contactEmail: config.contactEmail?.trim() || 'inbr.oficial@gmail.com',
+    certificationsList: (Array.isArray(config.certificationsList) ? config.certificationsList : (DEFAULT_DYNAMIC_CONTENT.certificationsList ?? [])).map((c) => ({
+      ...c,
+      title: cleanOfficialTerm(c.title),
+      desc: cleanOfficialTerm(c.desc),
+      badge: cleanOfficialTerm(c.badge),
+    })),
+    breedsList: (Array.isArray(config.breedsList) ? config.breedsList : (DEFAULT_DYNAMIC_CONTENT.breedsList ?? [])).map((b) => ({
+      ...b,
+      variety: cleanOfficialTerm(b.variety),
+      standard: cleanOfficialTerm(b.standard),
+    })),
     certificateOffsets: sanitizeCertificateOffsets(
       config.certificateOffsets,
       Boolean(config.certificateBackgroundUrl),
@@ -1439,6 +1479,7 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
           ...s,
           name: cleanName,
           category: cleanCat,
+          owner: cleanOfficialTerm(s.owner),
           imageUrl: isLegacyStockUrl(s.imageUrl)
             ? getBreedImageByIdOrName(`${cleanCat} ${cleanName}`)
             : sanitizeImage(s.imageUrl) || BREED_IMAGES.exoticBull,

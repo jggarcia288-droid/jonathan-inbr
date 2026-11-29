@@ -41,7 +41,7 @@ export const AiSupportChatFloatingWidget: React.FC = () => {
     {
       id: 'welcome-1',
       role: 'model',
-      text: '¡Hola! 🐾 Soy el **Asistente Oficial con IA de INBR** (International Breeds Registry).\n\nEstoy aquí para resolver en tiempo real tus dudas sobre:\n• 📜 **Registros:** Camadas, certificados oficiales y genealogía.\n• 🐕 **Estándares Raciales:** Medidas y conformación (Pocket, Standard, XL, Exotic, etc.).\n• 🔍 **Verificación:** Microchips notariados y lectura de códigos QR.\n• 📋 **Homologaciones:** Validación de registros previos de otros clubes.\n\n¿En qué te puedo ayudar hoy?',
+      text: '¡Hola! 🐾 Soy el **Asistente Oficial con IA de INBR** (International Breeds Registry).\n\nEstoy aquí para resolver en tiempo real tus dudas sobre:\n• 📜 **Registros:** Camadas, certificados oficiales y genealogía.\n• 🐕 **Estándares Raciales:** Medidas y conformación (Pocket, Standard, XL, Exotic, etc.).\n• 🔍 **Verificación:** Microchips certificados y lectura de códigos QR.\n• 📋 **Homologaciones:** Validación de registros previos de otros clubes.\n\n¿En qué te puedo ayudar hoy?',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);

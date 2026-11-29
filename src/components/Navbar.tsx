@@ -87,7 +87,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     { href: '#razas', label: 'Razas' },
     { href: '#verificacion', label: 'Verificación' },
     { href: '#eventos', label: 'Eventos' },
-    { href: '#formularios', label: 'Registro & Árbol' },
+    { href: '#formularios', label: 'Trámites en Línea' },
     { href: '#criadores', label: 'Criadores' },
   ];
 

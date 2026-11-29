@@ -37,7 +37,7 @@ export const INITIAL_AUDIT_LOGS: ActivityLogItem[] = [
     fieldModified: 'heroTitleLine1 & heroBadge',
     previousValue: 'INBR REGISTRY',
     newValue: 'INTERNATIONAL BREEDS REGISTRY',
-    details: 'Actualización notarial del título principal y denominación oficial para la temporada 2026.',
+    details: 'Actualización oficial del título principal y denominación oficial para la temporada 2026.',
   },
   {
     id: 'log-002',
@@ -54,7 +54,7 @@ export const INITIAL_AUDIT_LOGS: ActivityLogItem[] = [
     fieldModified: 'puede_imprimir (Franquicia CDMX)',
     previousValue: 'false',
     newValue: 'true',
-    details: 'Liberación de folios notariales y autorización de impresión para Carlos Mendoza (CDMX).',
+    details: 'Liberación de folios oficiales y autorización de impresión para Carlos Mendoza (CDMX).',
   },
   {
     id: 'log-003',
@@ -88,7 +88,7 @@ export const INITIAL_AUDIT_LOGS: ActivityLogItem[] = [
     fieldModified: 'certificado_pedigree',
     previousValue: 'Borrador',
     newValue: 'Emitido con Marco Dorado (INBR-777-TAHONA)',
-    details: 'Generación de certificado notarial con 4 generaciones validadas ante el Comité Cinológico.',
+    details: 'Generación de certificado oficial con 4 generaciones validadas ante el Comité Cinológico.',
   },
   {
     id: 'log-005',

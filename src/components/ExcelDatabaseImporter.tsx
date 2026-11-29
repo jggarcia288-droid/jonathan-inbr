@@ -30,10 +30,21 @@ interface DetectedColumnsSummary {
   breed?: string;
   gender?: string;
   color?: string;
+  dob?: string;
   sire?: string;
+  sireReg?: string;
   dam?: string;
+  damReg?: string;
   owner?: string;
+  breeder?: string;
+  country?: string;
+  variety?: string;
+  points?: string;
+  titles?: string;
 }
+
+type ColumnMapField = keyof DetectedColumnsSummary;
+type ManualColumnMap = Partial<Record<ColumnMapField, string>>;
 
 export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   isOpen,
@@ -45,11 +56,15 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   const [workbookState, setWorkbookState] = useState<XLSX.WorkBook | null>(null);
   const [sheetNames, setSheetNames] = useState<string[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>('__ALL__');
+  const [rawHeaders, setRawHeaders] = useState<string[]>([]);
+  const [columnOverrides, setColumnOverrides] = useState<ManualColumnMap>({});
+  const [showColumnMapper, setShowColumnMapper] = useState<boolean>(false);
   const [parsedDogs, setParsedDogs] = useState<DogRecord[]>([]);
   const [duplicateRegs, setDuplicateRegs] = useState<string[]>([]);
   const [duplicateChips, setDuplicateChips] = useState<string[]>([]);
   const [detectedCols, setDetectedCols] = useState<DetectedColumnsSummary | null>(null);
   const [missingBreedCount, setMissingBreedCount] = useState<number>(0);
+  const [missingRegCount, setMissingRegCount] = useState<number>(0);
   const [isProcessing, setIsProcessing] = useState(false);
   const [importSuccess, setImportSuccess] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -79,29 +94,71 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     return String(val).replace(/\s+/g, ' ').trim();
   };
 
+  const parseExcelDate = (val: unknown): string => {
+    if (val === null || val === undefined || val === '') return 'SIN FECHA';
+    if (val instanceof Date && !Number.isNaN(val.getTime())) {
+      const y = val.getUTCFullYear();
+      const m = String(val.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(val.getUTCDate()).padStart(2, '0');
+      if (y >= 1950 && y <= 2100) return `${y}-${m}-${d}`;
+    }
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 20000 && val <= 80000) {
+      const parsed = XLSX.SSF?.parse_date_code ? XLSX.SSF.parse_date_code(val) : null;
+      if (parsed && parsed.y >= 1950 && parsed.y <= 2100) {
+        return `${parsed.y}-${String(parsed.m).padStart(2, '0')}-${String(parsed.d).padStart(2, '0')}`;
+      }
+    }
+    const raw = String(val).replace(/\s+/g, ' ').trim();
+    if (!raw) return 'SIN FECHA';
+    const iso = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (iso) {
+      return `${iso[1]}-${iso[2].padStart(2, '0')}-${iso[3].padStart(2, '0')}`;
+    }
+    const dmy = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (dmy) {
+      const a = Number(dmy[1]);
+      const b = Number(dmy[2]);
+      const y = dmy[3];
+      const day = a > 12 ? a : b > 12 ? b : a;
+      const month = a > 12 ? b : b > 12 ? a : b;
+      return `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+    return raw;
+  };
+
   const parseSheetRows = (
     worksheet: XLSX.WorkSheet,
     batchStamp: string,
     sheetOffset: number,
-    sheetName?: string
-  ): { rows: DogRecord[]; cols: DetectedColumnsSummary } => {
+    sheetName?: string,
+    overrides?: ManualColumnMap
+  ): { rows: DogRecord[]; cols: DetectedColumnsSummary; missingRegs: number; headers: string[] } => {
     const aoa: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' }) as any[][];
     if (!aoa || aoa.length === 0) {
-      return { rows: [], cols: {} };
+      return { rows: [], cols: {}, missingRegs: 0, headers: [] };
     }
 
     let headerRowIdx = 0;
     let bestScore = -1;
     const headerKeywords = [
       'registro', 'folio', 'microchip', 'chip', 'nombre', 'ejemplar',
-      'raza', 'breed', 'padre', 'madre', 'propietario', 'color', 'sexo'
+      'raza', 'breed', 'padre', 'madre', 'propietario', 'color', 'sexo',
+      'nacimiento', 'criador', 'pedigri', 'pedigree', 'camada', 'perro'
     ];
-    for (let r = 0; r < Math.min(12, aoa.length); r++) {
+    for (let r = 0; r < Math.min(25, aoa.length); r++) {
       const rowCells = (aoa[r] || []).map((c) => normalizeKey(cellToCleanText(c)));
-      const score = rowCells.reduce((acc, cell) => {
-        if (!cell) return acc;
-        return acc + (headerKeywords.some((kw) => cell.includes(kw)) ? 1 : 0);
-      }, 0);
+      const matchedKeywords = new Set<string>();
+      let score = 0;
+      rowCells.forEach((cell) => {
+        if (!cell) return;
+        const hit = headerKeywords.find((kw) => cell.includes(kw));
+        if (hit) {
+          score += matchedKeywords.has(hit) ? 0.5 : 2;
+          matchedKeywords.add(hit);
+        } else if (cell === 'no' || cell === 'nro' || cell === 'num' || cell === 'id') {
+          score += 1;
+        }
+      });
       if (score > bestScore) {
         bestScore = score;
         headerRowIdx = r;
@@ -109,7 +166,17 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     }
 
     if (bestScore < 1) {
-      return { rows: [], cols: {} };
+      // Fallback: pick first row with >= 3 short non-empty cells if sheet uses custom/empty headers
+      const fallbackIdx = aoa.slice(0, 25).findIndex(
+        (row) => (row || []).filter((c) => {
+          const txt = cellToCleanText(c);
+          return txt.length > 0 && txt.length <= 40;
+        }).length >= 3
+      );
+      if (fallbackIdx === -1) {
+        return { rows: [], cols: {}, missingRegs: 0, headers: [] };
+      }
+      headerRowIdx = fallbackIdx;
     }
 
     const rawJsonAll: any[] = XLSX.utils.sheet_to_json(worksheet, {
@@ -122,7 +189,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     );
 
     if (!rawJson || rawJson.length === 0) {
-      return { rows: [], cols: {} };
+      return { rows: [], cols: {}, missingRegs: 0, headers: [] };
     }
 
     const headerKeys = Object.keys(rawJson[0] || {});
@@ -130,13 +197,16 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       for (const p of patterns) {
         for (const k of headerKeys) {
           const norm = normalizeKey(k);
+          if (!norm) continue;
           if (exclude.some((ex) => norm.includes(ex))) continue;
           if (norm === p) return k;
         }
       }
       for (const p of patterns) {
+        if (p.length < 3) continue; // Avoid false substring matches for short tokens like 'n', 'no', 'id'
         for (const k of headerKeys) {
           const norm = normalizeKey(k);
+          if (!norm) continue;
           if (exclude.some((ex) => norm.includes(ex))) continue;
           if (norm.includes(p)) return k;
         }
@@ -144,26 +214,184 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       return undefined;
     };
 
-    const regCol = matchHeader(
-      ['numeroregistro', 'noregistro', 'nroregistro', 'numero_registro', 'numregistro', 'nregistro', 'noreg', 'nreg', 'folioregistro', 'folioinbr', 'folio', 'certificado', 'matricula', 'registro', 'regnumber', 'reg', 'codigo', 'clave', 'pedigree', 'inbr', 'id'],
-      ['padre', 'madre', 'sire', 'dam', 'fecha', 'tipo', 'region', 'estado', 'anterior', 'previo', 'chip', 'microchip']
+    const resolveOverride = (field: ColumnMapField, autoVal?: string): string | undefined => {
+      const ov = overrides?.[field];
+      if (ov === '__NONE__') return undefined;
+      if (ov && headerKeys.includes(ov)) return ov;
+      return autoVal;
+    };
+
+    let regCol = resolveOverride(
+      'reg',
+      matchHeader(
+        [
+          'numeroregistro', 'noregistro', 'nroregistro', 'numero_registro', 'numregistro', 'nregistro',
+          'noreg', 'nreg', 'folioregistro', 'folioinbr', 'folio', 'certificado', 'matricula',
+          'registro', 'regnumber', 'reg', 'consecutivo', 'expediente', 'libro', 'asiento',
+          'pedigri', 'pedigree', 'codigo', 'clave', 'numero', 'nro', 'num', 'no', 'n', 'inbr', 'id'
+        ],
+        ['padre', 'madre', 'sire', 'dam', 'fecha', 'tipo', 'region', 'estado', 'anterior', 'previo', 'chip', 'microchip', 'tel', 'telefono', 'cel']
+      )
     );
-    const chipCol = matchHeader(['microchip', 'chip', 'iso', 'rfid', 'nochip', 'numerodechip', 'numchip'], ['padre', 'madre', 'sire', 'dam']);
-    const nameCol = matchHeader(['nombreejemplar', 'nombredelperro', 'nombreperro', 'nombre', 'ejemplar', 'cachorro', 'cria', 'dogname'], ['padre', 'madre', 'sire', 'dam', 'propietario', 'dueno', 'criador', 'owner']);
-    const breedCol = matchHeader(['raza', 'razacanina', 'razadelperro', 'razadelejemplar', 'breed', 'dogbreed', 'especie', 'razayvariedad', 'subraza', 'razapureza'], ['padre', 'madre', 'sire', 'dam']);
-    const varietyCol = matchHeader(['variedad', 'subvariedad', 'variety', 'clase', 'tamano'], ['registro', 'raza']);
-    const genderCol = matchHeader(['sexo', 'gender', 'sex']);
-    const colorCol = matchHeader(['color', 'manto', 'marcas', 'capa']);
-    const dobCol = matchHeader(['fechanac', 'fechadenacimiento', 'nacimiento', 'dob', 'fecha'], ['registro']);
-    const sireCol = matchHeader(['padre', 'sire', 'papa', 'idpadre', 'nombredelpadre', 'nombrepadre'], ['madre', 'dam', 'mama', 'regpadre', 'sirereg']);
-    const sireRegCol = matchHeader(['regpadre', 'sirereg', 'regsire', 'foliopadre']);
-    const damCol = matchHeader(['madre', 'dam', 'mama', 'idmadre', 'nombredelamadre', 'nombremadre'], ['padre', 'sire', 'papa', 'regmadre', 'damreg']);
-    const damRegCol = matchHeader(['regmadre', 'damreg', 'regdam', 'foliomadre']);
-    const ownerCol = matchHeader(['propietario', 'propietarionombre', 'nombrepropietario', 'dueno', 'owner', 'titular'], ['padre', 'madre', 'sire', 'dam']);
-    const breederCol = matchHeader(['criador', 'breeder', 'criadero', 'kennel'], ['padre', 'madre', 'sire', 'dam']);
-    const countryCol = matchHeader(['pais', 'country', 'nacion', 'origen']);
-    const pointsCol = matchHeader(['puntos', 'points', 'pts']);
-    const titlesCol = matchHeader(['titulos', 'titles', 'campeonato']);
+    let chipCol = resolveOverride(
+      'chip',
+      matchHeader(
+        ['microchip', 'chip', 'iso', 'rfid', 'nochip', 'numerodechip', 'numchip'],
+        ['padre', 'madre', 'sire', 'dam']
+      )
+    );
+    // Prioritize explicit dog-name columns BEFORE generic 'nombre' so owner columns named 'NOMBRE' never overwrite 'EJEMPLAR'
+    let nameCol = resolveOverride(
+      'name',
+      matchHeader(
+        ['nombreejemplar', 'nombredelperro', 'nombreperro', 'nombrecanino', 'ejemplar', 'perro', 'canino', 'mascota', 'cachorro', 'cria', 'dogname', 'nombre', 'name'],
+        ['padre', 'madre', 'sire', 'dam', 'propietario', 'dueno', 'criador', 'owner', 'cliente', 'solicitante']
+      )
+    );
+    let breedCol = resolveOverride(
+      'breed',
+      matchHeader(
+        ['raza', 'razacanina', 'razadelperro', 'razadelejemplar', 'breed', 'dogbreed', 'especie', 'razayvariedad', 'subraza', 'razapureza'],
+        ['padre', 'madre', 'sire', 'dam']
+      )
+    );
+    const varietyCol = resolveOverride('variety', matchHeader(['variedad', 'subvariedad', 'variety', 'clase', 'tamano'], ['registro', 'raza']));
+    let genderCol = resolveOverride('gender', matchHeader(['sexo', 'gender', 'sex']));
+    const colorCol = resolveOverride('color', matchHeader(['color', 'manto', 'marcas', 'capa']));
+    const dobCol = resolveOverride('dob', matchHeader(['fechanac', 'fechadenacimiento', 'nacimiento', 'dob', 'fecha'], ['registro']));
+    const sireCol = resolveOverride('sire', matchHeader(['padre', 'sire', 'papa', 'idpadre', 'nombredelpadre', 'nombrepadre'], ['madre', 'dam', 'mama', 'regpadre', 'sirereg']));
+    const sireRegCol = resolveOverride('sireReg', matchHeader(['regpadre', 'sirereg', 'regsire', 'foliopadre']));
+    const damCol = resolveOverride('dam', matchHeader(['madre', 'dam', 'mama', 'idmadre', 'nombredelamadre', 'nombremadre'], ['padre', 'sire', 'papa', 'regmadre', 'damreg']));
+    const damRegCol = resolveOverride('damReg', matchHeader(['regmadre', 'damreg', 'regdam', 'foliomadre']));
+    let ownerCol = resolveOverride(
+      'owner',
+      matchHeader(
+        ['propietario', 'propietarionombre', 'nombrepropietario', 'dueno', 'duenonombre', 'owner', 'titular', 'cliente', 'solicitante', 'nombrecliente'],
+        ['padre', 'madre', 'sire', 'dam']
+      )
+    );
+    const breederCol = resolveOverride('breeder', matchHeader(['criador', 'breeder', 'criadero', 'kennel'], ['padre', 'madre', 'sire', 'dam']));
+    const countryCol = resolveOverride('country', matchHeader(['pais', 'country', 'nacion', 'origen']));
+    const pointsCol = resolveOverride('points', matchHeader(['puntos', 'points', 'pts']));
+    const titlesCol = resolveOverride('titles', matchHeader(['titulos', 'titles', 'campeonato']));
+
+    // If dog name came from 'EJEMPLAR'/'PERRO' and there is an unused 'NOMBRE' column, use it for Propietario
+    if (!ownerCol && !overrides?.owner && nameCol && !normalizeKey(nameCol).startsWith('nombre')) {
+      const candidateOwner = headerKeys.find((k) => {
+        if (k === nameCol || k === sireCol || k === damCol || k === breederCol) return false;
+        const norm = normalizeKey(k);
+        return norm === 'nombre' || norm === 'nombrecompleto' || norm === 'nombreapellidos';
+      });
+      if (candidateOwner) {
+        ownerCol = candidateOwner;
+      }
+    }
+
+    // Content-based column fallback for headers named '#', 'N°', '__EMPTY', or non-standard names
+    const sampleRows = rawJson.slice(0, 40);
+    const getColValues = (k: string) =>
+      sampleRows.map((r) => cellToCleanText(r[k])).filter((v) => v !== '');
+    const getUsedKeys = () =>
+      new Set(
+        [
+          regCol, chipCol, nameCol, breedCol, varietyCol, genderCol, colorCol, dobCol,
+          sireCol, sireRegCol, damCol, damRegCol, ownerCol, breederCol, countryCol, pointsCol, titlesCol
+        ].filter(Boolean) as string[]
+      );
+
+    if (!regCol && overrides?.reg !== '__NONE__') {
+      const used = getUsedKeys();
+      let bestKey: string | undefined;
+      let bestHits = 0;
+      const minNeeded = rawJson.length === 1 ? 1 : 2;
+      for (const k of headerKeys) {
+        if (used.has(k)) continue;
+        const norm = normalizeKey(k);
+        if (['padre', 'madre', 'sire', 'dam', 'chip', 'microchip', 'tel', 'telefono', 'cel', 'fecha'].some((ex) => norm.includes(ex))) {
+          continue;
+        }
+        const vals = getColValues(k);
+        if (vals.length < minNeeded) continue;
+        const hits = vals.filter((v) => {
+          const clean = v.replace(/\*/g, '').trim();
+          const digits = clean.replace(/\D/g, '');
+          if (digits.length >= 10 && /^\d+$/.test(clean.replace(/[\s-]/g, ''))) return false;
+          return /^\*?(?:INBR[-_\s]?)?(?:[A-Z]{1,6}[-_\s]?\d{2,8}|[A-Z]{1,4}\d{2,8}[A-Z]?|C\d{2,8})\*?$/i.test(clean);
+        }).length;
+        if (hits >= minNeeded && hits / vals.length >= 0.25 && hits > bestHits) {
+          bestHits = hits;
+          bestKey = k;
+        }
+      }
+      if (bestKey) regCol = bestKey;
+    }
+
+    if (!chipCol) {
+      const used = getUsedKeys();
+      let bestKey: string | undefined;
+      let bestHits = 0;
+      const minNeeded = rawJson.length === 1 ? 1 : 2;
+      for (const k of headerKeys) {
+        if (used.has(k)) continue;
+        const norm = normalizeKey(k);
+        if (['padre', 'madre', 'sire', 'dam', 'tel', 'telefono', 'cel', 'whats', 'fecha', 'nac'].some((ex) => norm.includes(ex))) {
+          continue;
+        }
+        const vals = getColValues(k);
+        if (vals.length < minNeeded) continue;
+        const hits = vals.filter((v) => {
+          const clean = v.replace(/[\s-]/g, '');
+          if (/^\d{10,16}$/.test(clean)) return true;
+          if (/^PER-\d{4,}$/i.test(v.trim())) return true;
+          if (/^[0-9A-F]{8,12}$/i.test(clean) && /\d/.test(clean)) return true;
+          return false;
+        }).length;
+        if (hits >= minNeeded && hits / vals.length >= 0.25 && hits > bestHits) {
+          bestHits = hits;
+          bestKey = k;
+        }
+      }
+      if (bestKey) chipCol = bestKey;
+    }
+
+    if (!breedCol) {
+      const used = getUsedKeys();
+      let bestKey: string | undefined;
+      let bestHits = 0;
+      const breedRegex = /bully|spitz|pomeran|dachshund|salchicha|shar\s?pei|bulldog|pastor|corso|doberman|rottweiler|chihuahua|pug|poodle|caniche|schnauzer|shih\s?tzu|golden|pit\s?bull|apbt|nano|exotic|boxer|akita|husky|terrier|malinois/i;
+      for (const k of headerKeys) {
+        if (used.has(k)) continue;
+        const norm = normalizeKey(k);
+        if (['padre', 'madre', 'sire', 'dam', 'propietario', 'criador'].some((ex) => norm.includes(ex))) {
+          continue;
+        }
+        const vals = getColValues(k);
+        if (vals.length === 0) continue;
+        const hits = vals.filter((v) => breedRegex.test(v)).length;
+        if (hits >= 1 && hits / vals.length >= 0.25 && hits > bestHits) {
+          bestHits = hits;
+          bestKey = k;
+        }
+      }
+      if (bestKey) breedCol = bestKey;
+    }
+
+    if (!genderCol) {
+      const used = getUsedKeys();
+      let bestKey: string | undefined;
+      let bestHits = 0;
+      for (const k of headerKeys) {
+        if (used.has(k)) continue;
+        const vals = getColValues(k);
+        if (vals.length === 0) continue;
+        const hits = vals.filter((v) => /^(macho|hembra|m|h|male|female|f)$/i.test(v.trim())).length;
+        if (hits >= 1 && hits / vals.length >= 0.4 && hits > bestHits) {
+          bestHits = hits;
+          bestKey = k;
+        }
+      }
+      if (bestKey) genderCol = bestKey;
+    }
 
     const colsSummary: DetectedColumnsSummary = {
       reg: regCol,
@@ -172,12 +400,25 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       breed: breedCol,
       gender: genderCol,
       color: colorCol,
+      dob: dobCol,
       sire: sireCol,
+      sireReg: sireRegCol,
       dam: damCol,
+      damReg: damRegCol,
       owner: ownerCol,
+      breeder: breederCol,
+      country: countryCol,
+      variety: varietyCol,
+      points: pointsCol,
+      titles: titlesCol,
     };
 
+    const mappedHeadersSet = new Set(
+      Object.values(colsSummary).filter(Boolean) as string[]
+    );
+
     const rows: DogRecord[] = [];
+    let missingRegs = 0;
     rawJson.forEach((row, index) => {
       const regRaw = regCol ? cellToCleanText(row[regCol]) : '';
       const chip = chipCol ? cellToCleanText(row[chipCol]) : '';
@@ -186,6 +427,10 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       // Skip rows that have no folio, no chip, and no dog name
       if (!regRaw && !chip && !name) {
         return;
+      }
+
+      if (!regRaw) {
+        missingRegs++;
       }
 
       const chipDigits = chip.replace(/\D/g, '');
@@ -218,13 +463,23 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       const gender: 'Macho' | 'Hembra' =
         genderRaw.startsWith('h') || genderRaw.startsWith('f') ? 'Hembra' : 'Macho';
       const color = (colorCol ? cellToCleanText(row[colorCol]) : '') || 'SIN ESPECIFICAR';
-      const dob = (dobCol ? cellToCleanText(row[dobCol]) : '') || new Date().toISOString().split('T')[0];
+      const dob = dobCol ? parseExcelDate(row[dobCol]) : 'SIN FECHA';
       const breeder = (breederCol ? cellToCleanText(row[breederCol]) : '') || owner;
       const country = (countryCol ? cellToCleanText(row[countryCol]) : '') || 'México';
       const pointsRaw = pointsCol ? cellToCleanText(row[pointsCol]) : '';
       const points = parseInt(pointsRaw, 10) || 0;
       const titlesRaw = titlesCol ? cellToCleanText(row[titlesCol]) : '';
       const titles = titlesRaw ? titlesRaw.split(/[,;/]/).map((t) => t.trim()).filter(Boolean) : [];
+
+      const extraFields: Record<string, string> = {};
+      headerKeys.forEach((hk) => {
+        if (!mappedHeadersSet.has(hk) && !hk.startsWith('__EMPTY')) {
+          const valStr = cellToCleanText(row[hk]);
+          if (valStr) {
+            extraFields[hk] = valStr;
+          }
+        }
+      });
 
       rows.push({
         regNumber: reg.replace(/\*/g, '').trim().toUpperCase(),
@@ -246,13 +501,14 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         titles,
         imageUrl: getBreedImageByIdOrName(breed, reg),
         status: 'ACTIVE_VALIDATED',
+        extraFields: Object.keys(extraFields).length > 0 ? extraFields : undefined,
       });
     });
 
-    return { rows, cols: colsSummary };
+    return { rows, cols: colsSummary, missingRegs, headers: headerKeys };
   };
 
-  const extractFromWorkbook = (workbook: XLSX.WorkBook, sheetChoice: string) => {
+  const extractFromWorkbook = (workbook: XLSX.WorkBook, sheetChoice: string, customOverrides?: ManualColumnMap) => {
     const batchStamp = Date.now().toString(36).toUpperCase().slice(-5);
     const targets =
       sheetChoice === '__ALL__'
@@ -261,13 +517,17 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
 
     let allDogs: DogRecord[] = [];
     let firstCols: DetectedColumnsSummary | null = null;
+    let firstHeaders: string[] = [];
+    let totalMissingRegs = 0;
 
     targets.forEach((sheetName) => {
       const ws = workbook.Sheets[sheetName];
       if (!ws) return;
-      const { rows, cols } = parseSheetRows(ws, batchStamp, allDogs.length, sheetName);
+      const { rows, cols, missingRegs, headers } = parseSheetRows(ws, batchStamp, allDogs.length, sheetName, customOverrides);
       if (rows.length > 0) {
         if (!firstCols) firstCols = cols;
+        if (firstHeaders.length === 0 && headers.length > 0) firstHeaders = headers;
+        totalMissingRegs += missingRegs;
         allDogs = allDogs.concat(rows);
       }
     });
@@ -299,9 +559,11 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     });
 
     setDetectedCols(firstCols);
+    setRawHeaders(firstHeaders);
     setDuplicateRegs(Array.from(dupRegs));
     setDuplicateChips(Array.from(dupChips));
     setMissingBreedCount(missingBreed);
+    setMissingRegCount(totalMissingRegs);
     setParsedDogs(allDogs);
   };
 
@@ -316,18 +578,20 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     reader.onload = (e) => {
       try {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
-        const workbook = XLSX.read(data, { type: 'array' });
+        const workbook = XLSX.read(data, { type: 'array', cellDates: true });
 
         setWorkbookState(workbook);
         setSheetNames(workbook.SheetNames);
         const initialChoice = workbook.SheetNames.length > 1 ? '__ALL__' : workbook.SheetNames[0];
         setSelectedSheet(initialChoice);
+        setColumnOverrides({});
 
-        extractFromWorkbook(workbook, initialChoice);
+        extractFromWorkbook(workbook, initialChoice, {});
       } catch (err: any) {
         console.error(err);
         setParsedDogs([]);
         setDetectedCols(null);
+        setRawHeaders([]);
         setErrorMessage(err.message || 'Error al procesar el archivo Excel. Asegúrate de que sea un archivo .xlsx, .xls o .csv.');
       } finally {
         setIsProcessing(false);
@@ -341,11 +605,24 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     setSelectedSheet(choice);
     if (!workbookState) return;
     setErrorMessage(null);
+    setColumnOverrides({});
     try {
-      extractFromWorkbook(workbookState, choice);
+      extractFromWorkbook(workbookState, choice, {});
     } catch (err: any) {
       setParsedDogs([]);
       setErrorMessage(err.message || 'Esta pestaña no contiene registros válidos.');
+    }
+  };
+
+  const handleManualColumnChange = (field: ColumnMapField, headerVal: string) => {
+    const nextOverrides: ManualColumnMap = { ...columnOverrides, [field]: headerVal };
+    setColumnOverrides(nextOverrides);
+    if (!workbookState) return;
+    setErrorMessage(null);
+    try {
+      extractFromWorkbook(workbookState, selectedSheet, nextOverrides);
+    } catch (err: any) {
+      setErrorMessage(err.message || 'No se pudo aplicar el mapeo seleccionado.');
     }
   };
 
@@ -382,9 +659,12 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     setWorkbookState(null);
     setSheetNames([]);
     setDetectedCols(null);
+    setRawHeaders([]);
+    setColumnOverrides({});
     setDuplicateRegs([]);
     setDuplicateChips([]);
     setMissingBreedCount(0);
+    setMissingRegCount(0);
     setFileName(null);
     setImportSuccess(null);
     setErrorMessage(null);
@@ -398,17 +678,35 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
 
     setIsProcessing(true);
     setErrorMessage(null);
+    setImportSuccess(null);
     try {
       const res = await addDogsFromExcel(parsedDogs);
-      const count = res.count;
-      setImportSuccess(count);
+      if (res.supabaseSaved === 0) {
+        setErrorMessage(
+          res.errorMessage
+            ? `No se pudieron guardar los registros en Supabase: ${res.errorMessage}`
+            : 'No se pudo guardar ningún registro en Supabase. Verifica tu conexión e intenta nuevamente.'
+        );
+        return;
+      }
+
+      if (res.errorMessage) {
+        setErrorMessage(
+          `Se guardaron ${res.supabaseSaved} registros en Supabase, pero algunas filas tuvieron problema: ${res.errorMessage}`
+        );
+      }
+
+      setImportSuccess(res.supabaseSaved);
       setParsedDogs([]);
       setWorkbookState(null);
       setSheetNames([]);
       setDetectedCols(null);
+      setRawHeaders([]);
+      setColumnOverrides({});
       setDuplicateRegs([]);
       setDuplicateChips([]);
       setMissingBreedCount(0);
+      setMissingRegCount(0);
       setFileName(null);
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -628,11 +926,22 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                 </div>
               )}
 
-              {/* Detected Column Mapping Summary */}
+              {/* Detected Column Mapping Summary + Manual Mapper + Sample Row 1 */}
               {detectedCols && (
-                <div className="p-3.5 rounded-2xl bg-[#0B120F] border border-emerald-700/40 text-[11px] space-y-1.5">
-                  <div className="font-bold text-emerald-300 font-mono uppercase">
-                    Columnas detectadas en "{fileName}":
+                <div className="p-3.5 rounded-2xl bg-[#0B120F] border border-emerald-700/40 text-[11px] space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-bold text-emerald-300 font-mono uppercase">
+                      Columnas detectadas en "{fileName}":
+                    </div>
+                    {rawHeaders.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowColumnMapper((prev) => !prev)}
+                        className="px-2.5 py-1 rounded-lg bg-[#1A241E] border border-emerald-600/60 text-emerald-300 font-bold text-[10px] hover:bg-emerald-900/60 transition-colors cursor-pointer"
+                      >
+                        {showColumnMapper ? 'Ocultar Mapeo Manual ▲' : 'Ajustar Mapeo Manual de Columnas ▼'}
+                      </button>
+                    )}
                   </div>
                   <div className="flex flex-wrap gap-2 text-neutral-300 font-mono">
                     <span>Registro: <strong className={detectedCols.reg ? 'text-white' : 'text-rose-400'}>{detectedCols.reg || 'NO DETECTADA'}</strong></span>
@@ -643,9 +952,85 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                     <span>•</span>
                     <span>Raza: <strong className={detectedCols.breed ? 'text-white' : 'text-rose-400'}>{detectedCols.breed || 'NO DETECTADA'}</strong></span>
                     <span>•</span>
+                    <span>Nacimiento: <strong className="text-white">{detectedCols.dob || '—'}</strong></span>
+                    <span>•</span>
+                    <span>Propietario: <strong className="text-white">{detectedCols.owner || '—'}</strong></span>
+                    <span>•</span>
                     <span>Padre: <strong className="text-white">{detectedCols.sire || '—'}</strong></span>
                     <span>•</span>
                     <span>Madre: <strong className="text-white">{detectedCols.dam || '—'}</strong></span>
+                  </div>
+
+                  {showColumnMapper && rawHeaders.length > 0 && (
+                    <div className="p-3 rounded-xl bg-[#070B09] border border-emerald-800/50 space-y-2 animate-fadeIn">
+                      <p className="text-[10px] text-emerald-200 font-mono">
+                        Si alguna columna de tu Excel tiene un encabezado diferente, selecciónala manualmente aquí antes de importar:
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+                        {(
+                          [
+                            ['reg', 'N° Registro'],
+                            ['chip', 'Microchip'],
+                            ['name', 'Nombre Ejemplar'],
+                            ['breed', 'Raza'],
+                            ['gender', 'Sexo'],
+                            ['color', 'Color'],
+                            ['dob', 'Fecha Nac.'],
+                            ['owner', 'Propietario'],
+                            ['breeder', 'Criador'],
+                            ['sire', 'Padre (Sire)'],
+                            ['sireReg', 'Reg. Padre'],
+                            ['dam', 'Madre (Dam)'],
+                            ['damReg', 'Reg. Madre'],
+                            ['variety', 'Variedad'],
+                            ['country', 'País'],
+                            ['points', 'Puntos'],
+                          ] as Array<[ColumnMapField, string]>
+                        ).map(([fieldKey, label]) => (
+                          <div key={fieldKey}>
+                            <label className="block text-[9px] font-mono text-neutral-400 mb-0.5">{label}</label>
+                            <select
+                              value={columnOverrides[fieldKey] ?? detectedCols[fieldKey] ?? '__NONE__'}
+                              onChange={(e) => handleManualColumnChange(fieldKey, e.target.value)}
+                              className="w-full px-2 py-1 rounded-lg bg-[#121614] border border-neutral-700 text-[10px] text-white font-mono focus:border-[#C9A86A] focus:outline-none"
+                            >
+                              <option value="__NONE__">(No mapear)</option>
+                              {rawHeaders.map((h) => (
+                                <option key={h} value={h}>
+                                  {h}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {parsedDogs[0] && (
+                    <div className="pt-1.5 border-t border-emerald-900/60 text-[11px] font-mono text-neutral-300 flex flex-wrap gap-x-3 gap-y-1">
+                      <span className="text-emerald-400 font-bold">Ejemplo fila #1:</span>
+                      <span>Folio: <strong className="text-[#E7C888]">{parsedDogs[0].regNumber}</strong></span>
+                      <span>Nombre: <strong className="text-white">{parsedDogs[0].name}</strong></span>
+                      <span>Raza: <strong className="text-white">{parsedDogs[0].breed}</strong></span>
+                      <span>Chip: <strong className="text-white">{parsedDogs[0].microchip || '—'}</strong></span>
+                      <span>Nac.: <strong className="text-white">{parsedDogs[0].dob}</strong></span>
+                      <span>Propietario: <strong className="text-white">{parsedDogs[0].owner}</strong></span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {missingRegCount > 0 && (
+                <div className="p-3.5 rounded-2xl bg-amber-950/60 border border-amber-500/70 text-amber-200 text-xs flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="block text-amber-300">
+                      Aviso: {missingRegCount} filas no tenían número de registro detectado (quedarán como SIN-FOLIO-... o INBR-TMP-...)
+                    </strong>
+                    <span className="text-[11px] text-amber-200/90">
+                      Si el folio de tus ejemplares está en otra columna (ej. POB10001, SH10001, F110369), asegúrate de que el encabezado diga "FOLIO" o "REGISTRO" para que se puedan buscar por folio.
+                    </span>
                   </div>
                 </div>
               )}

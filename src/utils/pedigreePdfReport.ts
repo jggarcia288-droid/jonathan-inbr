@@ -14,9 +14,9 @@ export interface GeneratePdfOptions {
 }
 
 /**
- * Creates an executive notarized pedigree dossier page using pure vector jsPDF
+ * Creates an executive official pedigree dossier page using pure vector jsPDF
  */
-export function addNotarizedDossierPage(
+export function addOfficialDossierPage(
   pdf: jsPDF,
   dog: DogRecord,
   pedigree: any,
@@ -62,12 +62,12 @@ export function addNotarizedDossierPage(
     pdf.setTextColor(212, 175, 55);
     pdf.setFontSize(7.5);
     pdf.setFont('helvetica', 'bold');
-    pdf.text('EXPEDIENTE NOTARIADO DE CERTIFICACIÓN DE PEDIGRÍ & DICTAMEN DE PUREZA GENÉTICA', pageWidth / 2, 27, { align: 'center' });
+    pdf.text('EXPEDIENTE OFICIAL DE CERTIFICACIÓN DE PEDIGRÍ & DICTAMEN DE PUREZA GENÉTICA', pageWidth / 2, 27, { align: 'center' });
 
     pdf.setTextColor(170, 170, 170);
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6.5);
-    pdf.text('Libro Notariado Oficial • Reconocimiento Genealógico Internacional • Validación Digital de Linaje', pageWidth / 2, 31, { align: 'center' });
+    pdf.text('Libro Oficial INBR • Reconocimiento Genealógico Internacional • Validación Digital de Linaje', pageWidth / 2, 31, { align: 'center' });
 
     // LEFT CARD: Ficha Biométrica y Registro
     const leftWidth = 110;
@@ -117,9 +117,9 @@ export function addNotarizedDossierPage(
     drawField('País de Emisión:', dog.country || 'MÉXICO');
     drawField('Criador (Breeder):', dog.breeder || 'Criadero Registrado INBR');
     drawField('Propietario Legal:', dog.owner || 'Propietario Verificado');
-    drawField('Estatus del Registro:', dog.status === 'CHAMPION' ? 'CAMPEÓN INTERNACIONAL' : 'ACTIVO VALIDADO Y NOTARIADO', true);
+    drawField('Estatus del Registro:', dog.status === 'CHAMPION' ? 'CAMPEÓN INTERNACIONAL' : 'ACTIVO VALIDADO Y OFICIAL', true);
 
-    // RIGHT CARD: Árbol de Linaje Notariado
+    // RIGHT CARD: Árbol de Linaje Oficial
     const rightX = 127;
     const rightWidth = pageWidth - 140;
 
@@ -185,7 +185,7 @@ export function addNotarizedDossierPage(
 
     rY += 26;
 
-    // Legal / Notarial declaration text
+    // Legal / Official declaration text
     pdf.setFillColor(252, 250, 245);
     pdf.roundedRect(rightX + 4, rY, rightWidth - 8, 37, 1.5, 1.5, 'F');
     pdf.setDrawColor(212, 175, 55);
@@ -195,21 +195,21 @@ export function addNotarizedDossierPage(
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7);
     pdf.setTextColor(140, 107, 31);
-    pdf.text('DICTAMEN NOTARIAL & DECLARATORIA DE VALIDEZ:', rightX + 8, rY + 5.5);
+    pdf.text('DICTAMEN OFICIAL & DECLARATORIA DE VALIDEZ:', rightX + 8, rY + 5.5);
 
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6.2);
     pdf.setTextColor(60, 60, 60);
     const certText = 
-      'La INTERNATIONAL BREEDS REGISTRY (INBR) hace constar que los datos genealógicos contenidos en este reporte han sido debidamente auditados, certificados y rubricados conforme a los protocolos oficiales de notariado canino internacional. El ejemplar posee pureza comprobada y trazabilidad hasta la 4ta generación documentada.';
+      'La INTERNATIONAL BREEDS REGISTRY (INBR) hace constar que los datos genealógicos contenidos en este reporte han sido debidamente auditados, certificados y rubricados conforme a los protocolos oficiales del registro canino internacional. El ejemplar posee pureza comprobada y trazabilidad hasta la 4ta generación documentada.';
     pdf.text(certText, rightX + 8, rY + 11, { maxWidth: rightWidth - 16, lineHeightFactor: 1.35 });
 
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(6);
     pdf.setTextColor(100, 80, 20);
-    pdf.text('Este documento posee validez notarial oficial. Prohibida su alteración o reproducción no autorizada.', rightX + 8, rY + 32);
+    pdf.text('Este documento posee validez oficial INBR. Prohibida su alteración o reproducción no autorizada.', rightX + 8, rY + 32);
 
-    // BOTTOM FOOTER: Verificación, Sello Notarial y Firma
+    // BOTTOM FOOTER: Verificación, Sello Oficial y Firma
     const footerTop = 159;
     const footerHeight = 40;
 
@@ -219,7 +219,7 @@ export function addNotarizedDossierPage(
     pdf.setLineWidth(0.5);
     pdf.roundedRect(13, footerTop, pageWidth - 26, footerHeight, 2, 2, 'S');
 
-    // Column 1: Sello Notarial y Hash Digital
+    // Column 1: Sello Oficial y Hash Digital
     pdf.setTextColor(255, 232, 133);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7.5);
@@ -232,7 +232,7 @@ export function addNotarizedDossierPage(
     pdf.text(`Hash Criptográfico: ${hashId}`, 20, footerTop + 14);
     pdf.text(`Microchip Digital: ${dog.microchip}`, 20, footerTop + 19);
     pdf.text(`Fecha de Emisión Oficial: ${new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' })}`, 20, footerTop + 24);
-    pdf.text('Estado Notarial: EMITIDO, NOTARIADO Y REGISTRADO EN EL LIBRO MATRIZ', 20, footerTop + 29);
+    pdf.text('Estado Oficial: EMITIDO, CERTIFICADO Y REGISTRADO EN EL LIBRO MATRIZ', 20, footerTop + 29);
 
     // Column 2: Verificación QR
     pdf.setFillColor(255, 255, 255);
@@ -256,7 +256,7 @@ export function addNotarizedDossierPage(
     pdf.setFontSize(5.5);
     pdf.text('Escanear: Valida Microchip', pageWidth / 2, footerTop + 34, { align: 'center' });
 
-    // Column 3: Firma Oficial Presidente / CEO Notario
+    // Column 3: Firma Oficial Presidente / CEO INBR
     const signX = pageWidth - 70;
     pdf.setDrawColor(212, 175, 55);
     pdf.setLineWidth(0.4);
@@ -270,8 +270,8 @@ export function addNotarizedDossierPage(
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6);
     pdf.setTextColor(190, 190, 190);
-    pdf.text('Presidente / CEO Notario INBR', signX + 25, footerTop + 33, { align: 'center' });
-    pdf.text('Registro Notarial #INBR-CEO-001', signX + 25, footerTop + 37, { align: 'center' });
+    pdf.text('Presidente / CEO INBR', signX + 25, footerTop + 33, { align: 'center' });
+    pdf.text('Registro Oficial #INBR-CEO-001', signX + 25, footerTop + 37, { align: 'center' });
 
   } else {
     // ==========================================
@@ -291,12 +291,12 @@ export function addNotarizedDossierPage(
     pdf.setTextColor(212, 175, 55);
     pdf.setFontSize(7);
     pdf.setFont('helvetica', 'bold');
-    pdf.text('EXPEDIENTE NOTARIADO DE CERTIFICACIÓN DE PEDIGRÍ', pageWidth / 2, 26, { align: 'center' });
+    pdf.text('EXPEDIENTE OFICIAL DE CERTIFICACIÓN DE PEDIGRÍ', pageWidth / 2, 26, { align: 'center' });
 
     pdf.setTextColor(170, 170, 170);
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6);
-    pdf.text('Libro Notariado Oficial • Reconocimiento Genealógico Internacional', pageWidth / 2, 30, { align: 'center' });
+    pdf.text('Libro Oficial INBR • Reconocimiento Genealógico Internacional', pageWidth / 2, 30, { align: 'center' });
 
     // Ficha Biométrica (Full Width)
     const cardTop = 38;
@@ -392,12 +392,12 @@ export function addNotarizedDossierPage(
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(6.5);
     pdf.setTextColor(140, 107, 31);
-    pdf.text('DICTAMEN NOTARIAL:', 20, linajeTop + 58);
+    pdf.text('DICTAMEN OFICIAL:', 20, linajeTop + 58);
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6);
     pdf.setTextColor(60, 60, 60);
     pdf.text(
-      'La INBR hace constar que los datos de linaje aquí certificados han sido debidamente auditados y rubricados. Pureza comprobada conforme a la genealogía internacional notariada.',
+      'La INBR hace constar que los datos de linaje aquí certificados han sido debidamente auditados y rubricados. Pureza comprobada conforme a la genealogía internacional oficial.',
       20,
       linajeTop + 63,
       { maxWidth: cardWidth - 16, lineHeightFactor: 1.3 }
@@ -450,7 +450,7 @@ export function addNotarizedDossierPage(
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6.5);
     pdf.setTextColor(190, 190, 190);
-    pdf.text('Presidente / CEO Notario INBR • Registro Notarial #INBR-CEO-001', pageWidth / 2, pFooterTop + 60, { align: 'center' });
+    pdf.text('Presidente / CEO INBR • Registro Oficial #INBR-CEO-001', pageWidth / 2, pFooterTop + 60, { align: 'center' });
   }
 }
 
@@ -583,16 +583,16 @@ export async function generatePedigreePdf({
     }
   }
 
-  // 4. GENERATE NOTARIZED DOSSIER TECHNICAL PAGE IF REQUESTED OR AS FALLBACK
+  // 4. GENERATE OFFICIAL DOSSIER TECHNICAL PAGE IF REQUESTED OR AS FALLBACK
   if (targetMode === 'dossier' || pageIndex === 0) {
-    onProgress?.('Compilando Dictamen Notariado & Ficha Técnica Oficial con Código QR...');
+    onProgress?.('Compilando Dictamen Oficial & Ficha Técnica con Código QR...');
     let qrDataUrl: string | undefined;
     try {
       qrDataUrl = await ensureQrCodeCached(dog);
     } catch (err) {
       console.warn('Could not generate QR code for PDF dossier:', err);
     }
-    addNotarizedDossierPage(pdf, dog, pedigree, isVert, qrDataUrl);
+    addOfficialDossierPage(pdf, dog, pedigree, isVert, qrDataUrl);
     pageIndex++;
   }
 
@@ -601,7 +601,7 @@ export async function generatePedigreePdf({
   const cleanReg = dog.regNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
   const suffix =
     targetMode === 'dossier'
-      ? 'Dossier_Notariado_Completo'
+      ? 'Dossier_Oficial_Completo'
       : targetMode === 'both'
       ? 'Certificado_DobleCara'
       : targetMode === 'front'

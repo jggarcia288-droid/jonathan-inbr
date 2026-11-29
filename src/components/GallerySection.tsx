@@ -19,6 +19,7 @@ import {
 export const GallerySection: React.FC = () => {
   const { content, updateContent } = useDynamicContent();
   const { user, isAuthenticated } = useAuth();
+  const isMaster = Boolean(isAuthenticated && user?.role === 'MASTER');
   const [activePhotoModal, setActivePhotoModal] = useState<GalleryPhotoItem | null>(null);
   const [manageModalOpen, setManageModalOpen] = useState<boolean>(false);
 
@@ -33,6 +34,7 @@ export const GallerySection: React.FC = () => {
   const photos = content.galleryPhotos || [];
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isMaster) return;
     if (e.target.files && e.target.files[0]) {
       setIsUploading(true);
       try {
@@ -51,6 +53,7 @@ export const GallerySection: React.FC = () => {
 
   const handleAddAssociatePhoto = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isMaster) return;
     if (!newImageUrl.trim()) {
       alert('Por favor selecciona o sube una imagen primero.');
       return;
@@ -84,6 +87,7 @@ export const GallerySection: React.FC = () => {
   };
 
   const handleDeletePhoto = (id: string) => {
+    if (!isMaster) return;
     if (confirm('¿Estás seguro de que deseas eliminar esta fotografía de la galería?')) {
       const updated = photos.filter((p) => p.id !== id);
       updateContent({ galleryPhotos: updated });
@@ -92,6 +96,7 @@ export const GallerySection: React.FC = () => {
   };
 
   const handleReplacePhotoFile = async (id: string, file: File) => {
+    if (!isMaster) return;
     try {
       const url = await uploadCmsImage(file);
       const updated = photos.map((p) => (p.id === id ? { ...p, imageUrl: url } : p));
@@ -128,20 +133,22 @@ export const GallerySection: React.FC = () => {
             Registro visual y galería fotográfica oficial de los asociados y miembros de International Breeds Registry.
           </p>
 
-          {/* Botón para administrar y subir fotos de asociados */}
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={() => setManageModalOpen(true)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gold-gradient text-black font-black text-xs sm:text-sm hover:brightness-110 active:scale-95 transition-all shadow-[0_0_25px_rgba(212,175,55,0.35)] cursor-pointer"
-            >
-              <UploadCloud className="w-4 h-4 text-black" />
-              <span>Subir / Administrar Fotos de Asociados</span>
-              <span className="px-2 py-0.5 rounded-full bg-black/20 text-black text-[11px] font-mono">
-                {photos.length} fotos
-              </span>
-            </button>
-          </div>
+          {/* Botón para administrar y subir fotos de asociados (Solo Master) */}
+          {isMaster && (
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setManageModalOpen(true)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-gold-gradient text-black font-black text-xs sm:text-sm hover:brightness-110 active:scale-95 transition-all shadow-[0_0_25px_rgba(212,175,55,0.35)] cursor-pointer"
+              >
+                <UploadCloud className="w-4 h-4 text-black" />
+                <span>Subir / Administrar Fotos de Asociados</span>
+                <span className="px-2 py-0.5 rounded-full bg-black/20 text-black text-[11px] font-mono">
+                  {photos.length} fotos
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Gallery Grid */}
@@ -215,18 +222,20 @@ export const GallerySection: React.FC = () => {
           <div className="text-center py-16 p-8 rounded-3xl bg-[#110F0A] border border-neutral-800 max-w-md mx-auto">
             <Camera className="w-12 h-12 text-neutral-600 mx-auto mb-3" />
             <p className="text-white font-bold text-sm">Aún no hay fotos en la galería.</p>
-            <button
-              onClick={() => setManageModalOpen(true)}
-              className="mt-4 px-5 py-2.5 rounded-xl bg-gold-gradient text-black font-bold text-xs cursor-pointer"
-            >
-              Subir la primera foto
-            </button>
+            {isMaster && (
+              <button
+                onClick={() => setManageModalOpen(true)}
+                className="mt-4 px-5 py-2.5 rounded-xl bg-gold-gradient text-black font-bold text-xs cursor-pointer"
+              >
+                Subir la primera foto
+              </button>
+            )}
           </div>
         )}
       </div>
 
-      {/* MODAL DE ADMINISTRACIÓN Y SUBIDA DE FOTOS DE ASOCIADOS */}
-      {manageModalOpen && (
+      {/* MODAL DE ADMINISTRACIÓN Y SUBIDA DE FOTOS DE ASOCIADOS (EXCLUSIVO MASTER) */}
+      {isMaster && manageModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/95 backdrop-blur-md animate-fadeIn">
           <div className="relative max-w-4xl w-full bg-[#110F0A] border-2 border-[#D4AF37] rounded-3xl overflow-hidden shadow-[0_0_70px_rgba(212,175,55,0.4)] flex flex-col max-h-[90vh]">
             {/* Header */}

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from '../context/LanguageContext';
+import { useAuth } from '../hooks/useAuth';
 import { useDynamicContent } from '../utils/dynamicContent';
 import { BREED_IMAGES } from '../utils/breedImages';
 import { 
@@ -199,6 +200,8 @@ export const RacialStandardsSection: React.FC<RacialStandardsSectionProps> = ({
 }) => {
   const { t } = useTranslation();
   const { content } = useDynamicContent();
+  const { user, isAuthenticated } = useAuth();
+  const isMaster = Boolean(isAuthenticated && user?.role === 'MASTER');
   const [standards, setStandards] = useState<Record<string, BreedStandardDetail>>(DEFAULT_STANDARDS);
   const [activeTab, setActiveTab] = useState<'head' | 'bite' | 'neck' | 'body' | 'limbs' | 'faults'>('head');
   
@@ -262,7 +265,7 @@ ${standard.limbs}
 ${standard.faults}
 
 ================================================================================
-DOCUMENTO NOTARIADO Y REGISTRADO ANTE EL COMITÉ MORFOLÓGICO INTERNACIONAL INBR
+DOCUMENTO OFICIAL Y REGISTRADO ANTE EL COMITÉ MORFOLÓGICO INTERNACIONAL INBR
 ================================================================================
     `;
 
@@ -277,9 +280,10 @@ DOCUMENTO NOTARIADO Y REGISTRADO ANTE EL COMITÉ MORFOLÓGICO INTERNACIONAL INBR
     URL.revokeObjectURL(url);
   };
 
-  // Handle Admin PDF Upload / Replacement
+  // Handle Admin PDF Upload / Replacement (Master only)
   const handleAdminUploadPdf = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isMaster) return;
     if (!adminNewPdfName.trim()) return;
 
     const target = standards[adminTargetBreed] || standards['american-bully'];
@@ -488,8 +492,8 @@ DOCUMENTO NOTARIADO Y REGISTRADO ANTE EL COMITÉ MORFOLÓGICO INTERNACIONAL INBR
           </div>
         </div>
 
-        {/* MODAL DE PANEL ADMINISTRATIVO PARA GESTIÓN DE PDFS (SOLICITADO EXPLÍCITAMENTE) */}
-        {adminPanelOpen && (
+        {/* MODAL DE PANEL ADMINISTRATIVO PARA GESTIÓN DE PDFS (EXCLUSIVO MASTER) */}
+        {isMaster && adminPanelOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md overflow-y-auto animate-fadeIn">
             <div className="relative w-full max-w-xl bg-[#12110D] border-2 border-[#D4AF37] rounded-3xl p-6 sm:p-8 shadow-[0_0_50px_rgba(212,175,55,0.4)] my-8">
               <div className="flex items-center justify-between pb-4 mb-5 border-b border-neutral-800">

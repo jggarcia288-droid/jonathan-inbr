@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import { useTranslation } from '../context/LanguageContext';
+import { useAuth } from '../hooks/useAuth';
 import { useDynamicContent } from '../utils/dynamicContent';
 import { useRegistry } from '../context/RegistryContext';
-import { Search, ShieldCheck, Star, MessageSquare, MapPin, CheckCircle2, UploadCloud, Image as ImageIcon } from 'lucide-react';
+import { Search, ShieldCheck, Star, MessageSquare, MapPin, CheckCircle2, UploadCloud } from 'lucide-react';
 
 export const BreedersDirectorySection: React.FC = () => {
   const { t } = useTranslation();
   const { content } = useDynamicContent();
   const { breeders } = useRegistry();
+  const { user, isAuthenticated } = useAuth();
+  const isMaster = Boolean(isAuthenticated && user?.role === 'MASTER');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCountry, setSelectedCountry] = useState<string>('ALL');
   
@@ -15,6 +18,7 @@ export const BreedersDirectorySection: React.FC = () => {
   const [customLogos, setCustomLogos] = useState<{ [key: string]: string }>({});
 
   const handleLogoUpload = (breederName: string, e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isMaster) return;
     if (e.target.files && e.target.files[0]) {
       const url = URL.createObjectURL(e.target.files[0]);
       setCustomLogos((prev) => ({ ...prev, [breederName]: url }));
@@ -113,15 +117,17 @@ export const BreedersDirectorySection: React.FC = () => {
                   <div className="flex items-center gap-3 mb-3">
                     <div className="relative w-14 h-14 rounded-xl border border-[#D4AF37]/50 bg-black overflow-hidden shrink-0 group/logo">
                       <img src={logo} alt={breeder.name} className="w-full h-full object-cover" />
-                      <label className="absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover/logo:opacity-100 cursor-pointer transition-opacity">
-                        <UploadCloud className="w-4 h-4 text-[#FFE885]" />
-                        <input
-                          type="file"
-                          accept="image/*"
-                          onChange={(e) => handleLogoUpload(breeder.name, e)}
-                          className="hidden"
-                        />
-                      </label>
+                      {isMaster && (
+                        <label className="absolute inset-0 bg-black/60 flex items-center justify-center opacity-0 group-hover/logo:opacity-100 cursor-pointer transition-opacity">
+                          <UploadCloud className="w-4 h-4 text-[#FFE885]" />
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => handleLogoUpload(breeder.name, e)}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
                     </div>
 
                     <div className="overflow-hidden">

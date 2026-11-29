@@ -528,7 +528,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
     }
   };
 
-  // Export PDF Handler (Supports Front, Back 4-Gen, Double-Sided, Litter, and Full Notarized Dossier)
+  // Export PDF Handler (Supports Front, Back 4-Gen, Double-Sided, Litter, and Full Official Dossier)
   const handleExportPdf = async (targetMode: DocumentViewMode | 'dossier' = side) => {
     if (!canDownloadOrPrint) {
       setShowRestrictedModal(true);
@@ -1080,11 +1080,11 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                           <Sparkles className="w-4 h-4 text-[#D4AF37] flex-shrink-0" />
                           <div>
                             <div className="flex items-center gap-1.5">
-                              <span className="text-white">Dossier y Reporte Notariado</span>
+                              <span className="text-white">Dossier y Reporte Oficial</span>
                               <span className="text-[9px] px-1.5 py-0.2 bg-gold-gradient text-black rounded font-black">3 PÁGS</span>
                             </div>
                             <span className="text-[10px] text-neutral-400 font-normal block leading-tight">
-                              Frente + Genograma 4 Gen + Dictamen Notariado
+                              Frente + Genograma 4 Gen + Dictamen Oficial
                             </span>
                           </div>
                         </button>
@@ -1266,7 +1266,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                 {showPhoto ? '✓ Foto Activa' : 'Sin Foto (Solo Datos)'}
               </button>
 
-              {/* Toggle Sello Notarial */}
+              {/* Toggle Sello Oficial */}
               <button
                 type="button"
                 onClick={() => {
@@ -1278,9 +1278,9 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                     ? 'bg-emerald-950 border-emerald-500 text-emerald-300' 
                     : 'bg-black border-neutral-700 text-neutral-400'
                 }`}
-                title="Mostrar u ocultar sellos y leyendas notariales"
+                title="Mostrar u ocultar sellos y leyendas oficiales INBR"
               >
-                {showNotarySeal ? '✓ Sello Notarial Visible' : 'Sin Sello Notarial'}
+                {showNotarySeal ? '✓ Sello Oficial Visible' : 'Sin Sello Oficial'}
               </button>
 
               {/* Toggle Logo */}
@@ -1555,7 +1555,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                       International Breeds Registry
                     </h1>
                     <span className="text-xs font-mono text-[#8C6B1F] tracking-widest font-bold uppercase block mt-0.5">
-                      Certificado Oficial de Registro Canino & Orígenes Notariados
+                      Certificado Oficial de Registro Canino & Orígenes Certificados
                     </span>
                   </DraggableField>
                 </div>
@@ -1684,17 +1684,17 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                   </div>
                 </div>
 
-                {/* Footer Frente: Firmas y Sellos Notariados siempre al pie del documento */}
+                {/* Footer Frente: Firmas y Sellos Oficiales siempre al pie del documento */}
                 <div className="mt-auto pt-6 border-t border-neutral-300/70 flex flex-wrap items-end justify-between text-xs text-neutral-600 gap-4 relative z-20 shrink-0">
                   {showNotarySeal ? (
-                    <DraggableField fieldKey="sealOffset" label="Sello Notarial">
+                    <DraggableField fieldKey="sealOffset" label="Sello Oficial">
                       <div className="flex items-center gap-3">
                         <div className="w-12 h-12 rounded-full border border-[#D4AF37] p-1 bg-gradient-to-tr from-[#8C6B1F] via-[#FFE885] to-[#D4AF37] flex items-center justify-center shadow">
                           <ShieldCheck className="w-7 h-7 text-black" />
                         </div>
                         <div>
                           <span className="text-[9px] font-mono text-[#8C6B1F] font-bold uppercase block">
-                            CERTIFICACIÓN GENÉTICA NOTARIADA
+                            CERTIFICACIÓN GENÉTICA OFICIAL
                           </span>
                           <span className="text-[10px] font-mono text-neutral-500">
                             Folio Oficial • INBR Global
@@ -1704,12 +1704,12 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                     </DraggableField>
                   ) : <div />}
 
-                  <DraggableField fieldKey="dateOffset" label="Firma Notarial" className="text-right relative z-20">
+                  <DraggableField fieldKey="dateOffset" label="Firma Oficial" className="text-right relative z-20">
                     <div className="font-serif italic font-bold text-base text-[#1A1A1A] leading-tight">
                       Jonathan García
                     </div>
                     <span className="text-[9px] uppercase tracking-wider text-neutral-600 font-mono block border-t border-neutral-300 pt-1 mt-1">
-                      Presidente / CEO Notario INBR
+                      Presidente / CEO INBR
                     </span>
                   </DraggableField>
                 </div>
@@ -2121,7 +2121,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                           <th className="p-2 border-r border-neutral-300">Nombre Temporal / Identificador</th>
                           <th className="p-2 border-r border-neutral-300">Sexo</th>
                           <th className="p-2 border-r border-neutral-300">Color / Patrón</th>
-                          <th className="p-2">Microchip Notariado</th>
+                          <th className="p-2">Microchip Oficial</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-neutral-200">
@@ -2156,7 +2156,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                         <span className="text-[10px] font-serif italic font-bold text-neutral-800">Jonathan García</span>
                       </div>
                       <span className="font-bold uppercase tracking-wider block text-[8px] text-neutral-700">
-                        INSPECCIÓN Y NOTARIO INBR KENNEL CLUB
+                        INSPECCIÓN Y VALIDACIÓN OFICIAL INBR
                       </span>
                     </div>
                   </div>
@@ -2194,7 +2194,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
               Credencial Oficial Plastificada PVC (Estándar CR80 ISO/IEC 7810)
             </span>
             <p className="text-xs text-neutral-400 mt-0.5">
-              Formato oficial de bolsillo notariado. Medidas exactas: 85.6 mm × 53.98 mm.
+              Formato oficial de bolsillo INBR. Medidas exactas: 85.6 mm × 53.98 mm.
             </p>
           </div>
 
@@ -2229,7 +2229,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                   <span className="text-[11px] font-black tracking-wider text-gold-gradient uppercase block leading-none">
                     INTERNATIONAL BREEDS REGISTRY
                   </span>
-                  <span className="text-[8px] font-mono text-[#FFE885]">CREDENTIAL ID • NOTARIADA</span>
+                  <span className="text-[8px] font-mono text-[#FFE885]">CREDENTIAL ID • OFICIAL</span>
                 </div>
               </div>
               <span className="text-[8px] font-mono px-2 py-0.5 rounded bg-[#D4AF37]/20 border border-[#D4AF37]/60 text-[#FFE885] font-bold">
@@ -2387,10 +2387,10 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                 onClick={() => handleExportPdf('dossier')}
                 disabled={isExportingPdf}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all shadow-lg cursor-pointer"
-                title="Exportar Expediente Genealógico y Ficha Técnica Notariada Completa (3 Páginas)"
+                title="Exportar Expediente Genealógico y Ficha Técnica Oficial Completa (3 Páginas)"
               >
                 <Sparkles className="w-4 h-4 text-black" />
-                <span>Dossier Notariado (PDF)</span>
+                <span>Dossier Oficial (PDF)</span>
               </button>
             </div>
           ) : (
@@ -2411,10 +2411,10 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
 
               <div>
                 <span className="text-[10px] font-mono text-[#D4AF37] font-bold uppercase tracking-widest block mb-1">
-                  SEGURIDAD NOTARIAL INBR • PROTOCOLO OFICIAL
+                  SEGURIDAD OFICIAL INBR • PROTOCOLO OFICIAL
                 </span>
                 <h4 className="text-xl sm:text-2xl font-black text-white font-serif-luxury tracking-wide">
-                  Descarga Notarial Restringida
+                  Descarga Oficial Restringida
                 </h4>
               </div>
 

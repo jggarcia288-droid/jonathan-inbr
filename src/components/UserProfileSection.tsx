@@ -70,7 +70,7 @@ export const UserProfileSection: React.FC<UserProfileSectionProps> = ({
           </h2>
 
           <p className="text-neutral-300 text-sm sm:text-base leading-relaxed">
-            {content.profileSubtitle || 'Consulta tus ejemplares notariados, descarga de certificados digitales, credenciales PVC y seguimiento de trámites en tiempo real.'}
+            {content.profileSubtitle || 'Consulta tus ejemplares oficiales, descarga de certificados digitales, credenciales PVC y seguimiento de trámites en tiempo real.'}
           </p>
         </div>
 
@@ -144,7 +144,7 @@ export const UserProfileSection: React.FC<UserProfileSectionProps> = ({
             </div>
             <div className="p-4 rounded-2xl bg-black/60 border border-neutral-800 hover:border-[#D4AF37]/50 transition-all text-center">
               <span className="text-[10px] font-mono text-neutral-400 uppercase block mb-1">Certificaciones Validadas</span>
-              <span className="text-2xl font-black text-[#FFE885] font-serif-luxury">Notariadas</span>
+              <span className="text-2xl font-black text-[#FFE885] font-serif-luxury">Oficiales</span>
             </div>
             <div className="p-4 rounded-2xl bg-black/60 border border-neutral-800 hover:border-[#D4AF37]/50 transition-all text-center">
               <span className="text-[10px] font-mono text-neutral-400 uppercase block mb-1">Estatus en Ring</span>

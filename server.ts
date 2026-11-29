@@ -3,6 +3,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { createClient } from '@supabase/supabase-js';
+import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -17,13 +18,13 @@ Tu objetivo es brindar soporte técnico, orientación y respuestas en tiempo rea
 Conocimientos clave de INBR:
 1. Misión y Presidencia:
    - Presidido por Jonathan García (Presidente & Master CEO).
-   - Registro notariado internacional especializado en razas de conformación y tipo Bull.
+   - Registro oficial internacional especializado en razas de conformación y tipo Bull.
    - Sede central internacional y representaciones oficiales en México (CDMX, Monterrey, Guadalajara), Estados Unidos (Texas) y Latinoamérica.
 
 2. Trámites y Servicios Oficiales:
-   - Certificado de Pedigree Notariado: Formato oficial con folio único, marca de agua de seguridad y árbol genealógico certificado de 3 a 4 generaciones (y hasta 8 generaciones en línea).
+   - Certificado de Pedigree Oficial: Formato oficial con folio único, marca de agua de seguridad y árbol genealógico certificado de 3 a 4 generaciones (y hasta 8 generaciones en línea).
    - Credencial PVC (Formato CR80 de bolsillo): Tarjeta plástica oficial con foto del ejemplar, microchip y QR de validación.
-   - Verificación de Microchip y QR: Cada ejemplar cuenta con un código QR y una URL única de verificación notarial en tiempo real para verificar autenticidad en rings y aeropuertos.
+   - Verificación de Microchip y QR: Cada ejemplar cuenta con un código QR y una URL única de verificación oficial en tiempo real para verificar autenticidad en rings y aeropuertos.
    - Registro de Camadas: Carga de camadas con datos de padre, madre, fecha de nacimiento, número de cachorros machos/hembras y fotografías.
    - Homologaciones de Registros: Trámite para validar y transferir perros con registro previo de otros clubes reconocidos (ABKC, UKC, FCM, etc.) al libro de orígenes INBR.
 
@@ -59,6 +60,265 @@ const SUPABASE_SERVICE_ROLE_KEY =
 
 const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
+function escapeHtml(val: unknown): string {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeHttpUrl(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveInbrRecipientEmail(): Promise<string> {
+  const envEmail = (process.env.INBR_NOTIFICATION_EMAIL || '').trim();
+  if (envEmail && envEmail.includes('@')) return envEmail;
+
+  try {
+    const { data } = await supabaseAdmin
+      .from('site_settings')
+      .select('value')
+      .eq('key', 'cms_config')
+      .maybeSingle();
+
+    if (data?.value) {
+      const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
+      const cmsEmail = typeof parsed?.contactEmail === 'string' ? parsed.contactEmail.trim() : '';
+      if (cmsEmail && cmsEmail.includes('@')) {
+        return cmsEmail;
+      }
+    }
+  } catch {}
+
+  return 'inbr.oficial@gmail.com';
+}
+
+async function sendInbrNotificationEmail(params: {
+  subject: string;
+  textBody: string;
+  htmlBody: string;
+  replyTo?: string;
+}): Promise<{ sent: boolean; provider?: string; recipient: string; error?: string }> {
+  const recipient = await resolveInbrRecipientEmail();
+  const safeReplyTo = params.replyTo && params.replyTo.includes('@') ? params.replyTo.trim() : undefined;
+
+  // 1. Resend API if configured
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  if (resendKey) {
+    try {
+      const fromAddr = (process.env.SMTP_FROM || process.env.RESEND_FROM || 'INBR Oficial <onboarding@resend.dev>').trim();
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddr,
+          to: [recipient],
+          reply_to: safeReplyTo,
+          subject: params.subject,
+          text: params.textBody,
+          html: params.htmlBody,
+        }),
+      });
+      if (resp.ok) {
+        return { sent: true, provider: 'resend', recipient };
+      }
+      const errTxt = await resp.text();
+      console.warn('[Server Email] Resend API error:', errTxt);
+    } catch (err: any) {
+      console.warn('[Server Email] Resend exception:', err?.message || err);
+    }
+  }
+
+  // 2. Nodemailer SMTP (supports Gmail App Password or custom SMTP)
+  const smtpUser = (process.env.SMTP_USER || '').trim();
+  const smtpPass = (process.env.SMTP_PASS || '').trim();
+  if (smtpUser && smtpPass) {
+    try {
+      const smtpHost = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+      const smtpPort = parseInt(process.env.SMTP_PORT || '465', 10) || 465;
+      const secure = smtpPort === 465;
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure,
+        auth: {
+          user: smtpUser,
+          pass: smtpPass,
+        },
+      });
+
+      const fromAddr = (process.env.SMTP_FROM || `INBR Oficial <${smtpUser}>`).trim();
+      await transporter.sendMail({
+        from: fromAddr,
+        to: recipient,
+        replyTo: safeReplyTo,
+        subject: params.subject,
+        text: params.textBody,
+        html: params.htmlBody,
+      });
+      return { sent: true, provider: 'smtp', recipient };
+    } catch (err: any) {
+      console.warn('[Server Email] SMTP error:', err?.message || err);
+      return { sent: false, recipient, error: err?.message || 'Error SMTP' };
+    }
+  }
+
+  return { sent: false, recipient, error: 'Sin credenciales SMTP/Resend configuradas' };
+}
+
+function formatTramiteEmailPayload(entry: {
+  trackingFolio: string;
+  procedureType: string;
+  applicantName: string;
+  applicantEmail: string;
+  applicantPhone: string;
+  dogName: string;
+  regNumber: string;
+  formPayload: Record<string, any>;
+  attachments: Record<string, string>;
+  createdAt: string;
+}): { subject: string; textBody: string; htmlBody: string } {
+  const typeLabelMap: Record<string, string> = {
+    f1: 'Registro Inicial F1',
+    permanent: 'Registro Permanente',
+    homologation: 'Homologación',
+    litter: 'Registro de Camada',
+    owner_change: 'Cambio de Propietario',
+  };
+  const label = typeLabelMap[entry.procedureType] || entry.procedureType;
+  const subject = `[INBR Trámite] ${label} • ${entry.dogName || entry.applicantName || entry.trackingFolio} (${entry.trackingFolio})`;
+
+  const textLines: string[] = [
+    `NUEVA SOLICITUD EN LÍNEA INBR — ${label.toUpperCase()}`,
+    `Folio de Seguimiento: ${entry.trackingFolio}`,
+    `Fecha: ${entry.createdAt}`,
+    `Solicitante / Propietario: ${entry.applicantName || 'N/D'}`,
+    `Correo: ${entry.applicantEmail || 'N/D'}`,
+    `Teléfono: ${entry.applicantPhone || 'N/D'}`,
+    `Ejemplar: ${entry.dogName || 'N/D'}`,
+    `Registro / Chip Ref.: ${entry.regNumber || 'N/D'}`,
+    '',
+    '--- DETALLES DEL FORMULARIO ---',
+  ];
+
+  const htmlRows: string[] = [
+    `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#FFE885;font-weight:bold;">Folio</td><td style="padding:6px 10px;border-bottom:1px solid #262626;font-family:monospace;">${escapeHtml(entry.trackingFolio)}</td></tr>`,
+    `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#FFE885;font-weight:bold;">Trámite</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(label)}</td></tr>`,
+    `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#FFE885;font-weight:bold;">Solicitante</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(entry.applicantName || 'N/D')}</td></tr>`,
+    `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#FFE885;font-weight:bold;">Correo</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(entry.applicantEmail || 'N/D')}</td></tr>`,
+    `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#FFE885;font-weight:bold;">Teléfono</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(entry.applicantPhone || 'N/D')}</td></tr>`,
+    `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#FFE885;font-weight:bold;">Ejemplar</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(entry.dogName || 'N/D')}</td></tr>`,
+    `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#FFE885;font-weight:bold;">Ref. Registro / Chip</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(entry.regNumber || 'N/D')}</td></tr>`,
+  ];
+
+  const payloadEntries = Object.entries(entry.formPayload || {});
+  for (const [key, val] of payloadEntries) {
+    if (key === 'puppies' && Array.isArray(val)) {
+      const puppiesSummary = val
+        .map((p: any, idx: number) => `#${idx + 1}: ${p?.gender || ''} - ${p?.color || ''}`)
+        .join(' | ');
+      textLines.push(`Cachorros (${val.length}): ${puppiesSummary}`);
+      htmlRows.push(
+        `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#d4af37;">Cachorros (${val.length})</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(puppiesSummary)}</td></tr>`
+      );
+    } else if (key === 'pedigree4G' && val && typeof val === 'object') {
+      const pedEntries = Object.entries(val)
+        .filter(([, node]: [string, any]) => node && (node.name || node.color || node.reg))
+        .map(([pos, node]: [string, any]) => `${pos}: ${node.name || ''}${node.color ? ` (${node.color})` : ''}${node.reg ? ` [${node.reg}]` : ''}`)
+        .join(' ; ');
+      if (pedEntries) {
+        textLines.push(`Árbol 4G: ${pedEntries}`);
+        htmlRows.push(
+          `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#d4af37;">Árbol Genealógico 4G</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(pedEntries)}</td></tr>`
+        );
+      }
+    } else if (val !== null && val !== undefined && String(val).trim() !== '') {
+      const strVal = typeof val === 'object' ? JSON.stringify(val) : String(val);
+      textLines.push(`${key}: ${strVal}`);
+      htmlRows.push(
+        `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#aaaaaa;">${escapeHtml(key)}</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(strVal)}</td></tr>`
+      );
+    }
+  }
+
+  textLines.push('', '--- FOTOS DE DEPÓSITO Y ARCHIVOS ADJUNTOS ---');
+  const attachmentLabelMap: Record<string, string> = {
+    comprobantePago: 'Foto del Depósito / Comprobante de Pago',
+    certificadoPrevio: 'Foto del Certificado Previo',
+    certificadoEndosado: 'Foto del Certificado Endosado / Cesión',
+    fotoLateral: 'Foto Lateral del Ejemplar',
+    fotoFrontal: 'Foto Frontal del Ejemplar',
+    fotoPosterior: 'Foto Posterior del Ejemplar',
+    videoCamadaEnVivo: 'Video de Camada en Vivo',
+    videoCamadaUrl: 'Enlace / Video de Camada',
+  };
+  const htmlAttachmentItems: string[] = [];
+  for (const [k, rawUrl] of Object.entries(entry.attachments || {})) {
+    const safeUrl = safeHttpUrl(rawUrl);
+    if (safeUrl) {
+      const friendlyLabel = attachmentLabelMap[k] || k;
+      const looksLikeImage = /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(safeUrl) || k !== 'videoCamadaEnVivo';
+      textLines.push(`${friendlyLabel}: ${safeUrl}`);
+      htmlAttachmentItems.push(
+        `<li style="margin-bottom:12px;">
+          <strong style="color:#FFE885;">${escapeHtml(friendlyLabel)}:</strong><br/>
+          <a href="${escapeHtml(safeUrl)}" style="color:#60a5fa; word-break:break-all;" target="_blank" rel="noopener noreferrer">${escapeHtml(safeUrl)}</a>
+          ${looksLikeImage && !/\.pdf(\?|$)/i.test(safeUrl) && k !== 'videoCamadaEnVivo' && k !== 'videoCamadaUrl'
+            ? `<div style="margin-top:6px;"><img src="${escapeHtml(safeUrl)}" alt="${escapeHtml(friendlyLabel)}" style="max-width:320px; max-height:220px; border-radius:8px; border:1px solid #D4AF37;" /></div>`
+            : ''
+          }
+        </li>`
+      );
+    }
+  }
+  if (htmlAttachmentItems.length === 0) {
+    textLines.push('Sin archivos adjuntos URL.');
+  }
+
+  const htmlBody = `
+    <div style="font-family: Arial, sans-serif; max-width: 720px; margin: 0 auto; background: #0d0d0d; color: #f5f5f5; border: 2px solid #D4AF37; border-radius: 12px; overflow: hidden;">
+      <div style="background: #1a150b; padding: 18px 24px; border-bottom: 1px solid #D4AF37;">
+        <h2 style="margin: 0; color: #FFE885; font-size: 18px;">INTERNATIONAL BREEDS REGISTRY (INBR)</h2>
+        <p style="margin: 4px 0 0; color: #cccccc; font-size: 12px;">Solicitud en Línea Recibida: <strong>${escapeHtml(label)}</strong></p>
+      </div>
+      <div style="padding: 18px 24px;">
+        <table style="width:100%; border-collapse: collapse; font-size: 13px;">
+          ${htmlRows.join('')}
+        </table>
+        ${
+          htmlAttachmentItems.length > 0
+            ? `<div style="margin-top: 18px; padding: 14px; background: #14120c; border: 1px solid #D4AF37; border-radius: 8px;">
+                <h3 style="margin: 0 0 10px; color: #FFE885; font-size: 14px;">Foto del Depósito y Documentos Adjuntos</h3>
+                <ul style="margin: 0; padding-left: 18px; font-size: 12px;">${htmlAttachmentItems.join('')}</ul>
+              </div>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+
+  return {
+    subject,
+    textBody: textLines.join('\n'),
+    htmlBody,
+  };
+}
+
 async function startServer() {
   const app = express();
   const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
@@ -92,33 +352,36 @@ async function startServer() {
     try {
       const { imageBase64, filename, bucket = 'fotos-registros', contentType = 'image/jpeg' } = req.body;
 
-      if (!imageBase64) {
+      if (!imageBase64 || typeof imageBase64 !== 'string') {
         res.status(400).json({ error: 'imageBase64 es requerido' });
         return;
       }
 
+      const safeBucket = bucket === 'videos-camada' ? 'videos-camada' : 'fotos-registros';
+
       // Strip Data URL prefix if present
       const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '');
       const buffer = Buffer.from(cleanBase64, 'base64');
-      const ext = filename?.split('.').pop() || 'jpg';
+      const rawExt = typeof filename === 'string' ? filename.split('.').pop() || 'jpg' : 'jpg';
+      const ext = rawExt.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'jpg';
       const storagePath = `cms_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
 
       const { data, error } = await supabaseAdmin.storage
-        .from(bucket)
+        .from(safeBucket)
         .upload(storagePath, buffer, {
-          contentType,
+          contentType: typeof contentType === 'string' ? contentType : 'application/octet-stream',
           upsert: true,
           cacheControl: '3600',
         });
 
       if (error) {
-        console.error('[Server Storage] Error subiendo imagen a Supabase:', error);
+        console.error('[Server Storage] Error subiendo archivo a Supabase:', error);
         res.status(500).json({ error: error.message });
         return;
       }
 
       const { data: publicUrlData } = supabaseAdmin.storage
-        .from(bucket)
+        .from(safeBucket)
         .getPublicUrl(data.path);
 
       res.json({
@@ -129,6 +392,350 @@ async function startServer() {
     } catch (err: any) {
       console.error('[Server Storage] Excepción al procesar upload:', err);
       res.status(500).json({ error: err?.message || 'Error interno del servidor' });
+    }
+  });
+
+  // Server-side batch upsert for Excel / registry imports (uses service_role so nothing drops or hits RLS issues)
+  app.post('/api/registry/batch-upsert', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const { records } = req.body;
+      if (!Array.isArray(records) || records.length === 0) {
+        res.status(400).json({ success: false, savedCount: 0, errorMessage: 'Se requiere un arreglo válido de registros.' });
+        return;
+      }
+
+      const sanitized = records
+        .filter((r: any) => r && typeof r.numero_registro === 'string' && r.numero_registro.trim().length > 0)
+        .map((r: any) => ({
+          numero_registro: String(r.numero_registro).replace(/\*/g, '').trim().toUpperCase(),
+          nombre: String(r.nombre || `EJEMPLAR ${r.numero_registro}`).trim().toUpperCase(),
+          raza: String(r.raza || 'SIN ESPECIFICAR').trim(),
+          sexo: String(r.sexo || 'MACHO').toUpperCase().includes('HEMBRA') ? 'HEMBRA' : 'MACHO',
+          color: r.color ? String(r.color).trim() : '',
+          fecha_nac: typeof r.fecha_nac === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.fecha_nac.trim())
+            ? r.fecha_nac.trim()
+            : null,
+          chip: r.chip ? String(r.chip).trim() : null,
+          id_padre: r.id_padre ? String(r.id_padre).trim() : null,
+          id_madre: r.id_madre ? String(r.id_madre).trim() : null,
+          propietario_nombre: r.propietario_nombre ? String(r.propietario_nombre).trim() : null,
+          fotos: Array.isArray(r.fotos) ? r.fotos : null,
+          estado: r.estado || 'APROBADO',
+          tipo_registro: r.tipo_registro || 'EXCEL_IMPORT',
+          paquete_vendido: r.paquete_vendido ? String(r.paquete_vendido) : null,
+        }));
+
+      let savedCount = 0;
+      let firstError: string | undefined;
+      const chunkSize = 100;
+
+      for (let i = 0; i < sanitized.length; i += chunkSize) {
+        const chunk = sanitized.slice(i, i + chunkSize);
+        const { error } = await supabaseAdmin
+          .from('perros')
+          .upsert(chunk, { onConflict: 'numero_registro' });
+
+        if (!error) {
+          savedCount += chunk.length;
+        } else {
+          if (!firstError) firstError = error.message;
+          for (const singleRow of chunk) {
+            const { error: singleErr } = await supabaseAdmin
+              .from('perros')
+              .upsert([singleRow], { onConflict: 'numero_registro' });
+            if (!singleErr) {
+              savedCount += 1;
+            } else if (!firstError) {
+              firstError = singleErr.message;
+            }
+          }
+        }
+      }
+
+      const { count } = await supabaseAdmin
+        .from('perros')
+        .select('numero_registro', { count: 'exact', head: true });
+
+      res.json({
+        success: savedCount > 0,
+        savedCount,
+        totalInDb: typeof count === 'number' ? count : savedCount,
+        errorMessage: firstError,
+      });
+    } catch (err: any) {
+      console.error('[Server Registry] Excepción en batch-upsert:', err);
+      res.status(500).json({ success: false, savedCount: 0, errorMessage: err?.message || 'Error guardando registros' });
+    }
+  });
+
+  // Online Trámites Endpoints (F1, Permanente, Homologación, Camada, Cambio de Propietario)
+  app.get('/api/tramites/list', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const { data, error } = await supabaseAdmin
+        .from('site_settings')
+        .select('value')
+        .eq('key', 'online_tramites_inbox')
+        .maybeSingle();
+
+      if (error) {
+        res.status(500).json({ success: false, items: [], error: error.message });
+        return;
+      }
+
+      const raw = data?.value;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const items = Array.isArray(parsed) ? parsed : [];
+      res.json({ success: true, items });
+    } catch (err: any) {
+      res.status(500).json({ success: false, items: [], error: err?.message || 'Error listando trámites' });
+    }
+  });
+
+  app.post('/api/tramites/submit', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const { procedureType, applicantName, applicantEmail, applicantPhone, dogName, regNumber, formPayload, attachments } = req.body || {};
+      const allowedTypes = new Set(['f1', 'permanent', 'homologation', 'litter', 'owner_change']);
+      if (!procedureType || !allowedTypes.has(procedureType)) {
+        res.status(400).json({ success: false, error: 'Tipo de trámite inválido.' });
+        return;
+      }
+
+      const trackingFolio = `INBR-TRM-${new Date().getFullYear()}-${Math.floor(100000 + Math.random() * 900000)}`;
+      const nowIso = new Date().toISOString();
+
+      const entry = {
+        id: `trm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        trackingFolio,
+        procedureType,
+        applicantName: String(applicantName || '').trim(),
+        applicantEmail: String(applicantEmail || '').trim(),
+        applicantPhone: String(applicantPhone || '').trim(),
+        dogName: String(dogName || '').trim(),
+        regNumber: String(regNumber || '').trim(),
+        formPayload: formPayload && typeof formPayload === 'object' ? formPayload : {},
+        attachments: attachments && typeof attachments === 'object' ? attachments : {},
+        status: 'RECIBIDO',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      // 1. Read and append into online_tramites_inbox in site_settings (guaranteed storage for all 5 types + attachments)
+      const { data: existingRow } = await supabaseAdmin
+        .from('site_settings')
+        .select('value')
+        .eq('key', 'online_tramites_inbox')
+        .maybeSingle();
+
+      let currentList: any[] = [];
+      if (existingRow?.value) {
+        try {
+          const parsed = typeof existingRow.value === 'string' ? JSON.parse(existingRow.value) : existingRow.value;
+          if (Array.isArray(parsed)) currentList = parsed;
+        } catch {}
+      }
+
+      const nextList = [entry, ...currentList].slice(0, 500);
+      const { error: settingsErr } = await supabaseAdmin
+        .from('site_settings')
+        .upsert({ key: 'online_tramites_inbox', value: nextList }, { onConflict: 'key' });
+
+      if (settingsErr) {
+        res.status(500).json({ success: false, error: settingsErr.message });
+        return;
+      }
+
+      // 2. Mirror into native Supabase domain tables where schema fits
+      const attachmentList = Object.values(entry.attachments).filter((v): v is string => typeof v === 'string' && v.length > 0);
+      try {
+        if (procedureType === 'f1' || procedureType === 'permanent' || procedureType === 'homologation') {
+          const p = entry.formPayload || {};
+          await supabaseAdmin.from('individual_registrations').insert({
+            nombre_ejemplar: entry.dogName || p.dogName || 'SIN NOMBRE',
+            raza: p.breed || 'American Bully',
+            sexo: p.gender || 'Macho',
+            fecha_nacimiento: p.dob || null,
+            color: p.color || null,
+            no_microchip: p.microchip || null,
+            criador: p.breeder || null,
+            propietario: entry.applicantName || p.owner || null,
+            tel_cel_propietario: entry.applicantPhone || p.phone || null,
+            email_propietario: entry.applicantEmail || p.email || null,
+            direccion_calle: p.street || null,
+            numero: p.number || null,
+            colonia_localidad: p.neighborhood || null,
+            cp: p.postalCode || null,
+            ciudad_estado: p.cityState || null,
+            pais: p.country || 'México',
+            file_urls: attachmentList,
+            status: 'PENDIENTE',
+          });
+        } else if (procedureType === 'litter') {
+          const p = entry.formPayload || {};
+          await supabaseAdmin.from('litter_applications').insert({
+            raza_camada: p.breed || 'American Bully',
+            fecha_nacimiento_camada: p.birthDate || null,
+            total_machos: Number(p.totalMales) || 0,
+            total_hembras: Number(p.totalFemales) || 0,
+            inbr_padre: p.fatherInbr || null,
+            nombre_padre: p.fatherName || null,
+            nombre_dueno_padre: p.fatherOwner || null,
+            inbr_madre: p.motherInbr || null,
+            nombre_madre: p.motherName || null,
+            nombre_propietario_camada: entry.applicantName || p.litterOwnerName || null,
+            file_urls: attachmentList,
+            status: 'PENDIENTE',
+          });
+        }
+      } catch (mirrorErr) {
+        console.warn('[Server Tramites] Native table mirror notice:', mirrorErr);
+      }
+
+      try {
+        const typeLabelMap: Record<string, string> = {
+          f1: 'Inicial F1',
+          permanent: 'Registro Permanente',
+          homologation: 'Homologación',
+          litter: 'Registro de Camada',
+          owner_change: 'Cambio de Propietario',
+        };
+        await supabaseAdmin.from('notifications').insert({
+          mensaje: `Nuevo trámite en línea (${typeLabelMap[procedureType]}): ${entry.dogName || entry.regNumber || entry.applicantName} • Folio ${trackingFolio}`,
+          leida: false,
+        });
+      } catch {}
+
+      const emailPayload = formatTramiteEmailPayload(entry);
+      const emailResult = await sendInbrNotificationEmail({
+        subject: emailPayload.subject,
+        textBody: emailPayload.textBody,
+        htmlBody: emailPayload.htmlBody,
+        replyTo: entry.applicantEmail || undefined,
+      });
+
+      res.json({
+        success: true,
+        trackingFolio,
+        item: entry,
+        emailSent: emailResult.sent,
+        emailRecipient: emailResult.recipient,
+      });
+    } catch (err: any) {
+      console.error('[Server Tramites] Excepción al enviar trámite:', err);
+      res.status(500).json({ success: false, error: err?.message || 'Error guardando el trámite en línea' });
+    }
+  });
+
+  app.post('/api/contact/submit', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const { name, email, subject, message } = req.body || {};
+      const cleanName = String(name || '').trim();
+      const cleanEmail = String(email || '').trim();
+      const cleanSubject = String(subject || '').trim();
+      const cleanMessage = String(message || '').trim();
+
+      if (!cleanName || !cleanEmail || !cleanMessage) {
+        res.status(400).json({ success: false, error: 'Por favor completa nombre, correo y mensaje.' });
+        return;
+      }
+
+      try {
+        await supabaseAdmin.from('notifications').insert({
+          mensaje: `Mensaje de contacto (${cleanName}): ${cleanSubject || 'Consulta General'}`,
+          leida: false,
+        });
+      } catch {}
+
+      const textBody = [
+        'NUEVO MENSAJE DE CONTACTO INBR',
+        `Nombre: ${cleanName}`,
+        `Correo: ${cleanEmail}`,
+        `Asunto: ${cleanSubject || 'Consulta General'}`,
+        '',
+        'Mensaje:',
+        cleanMessage,
+      ].join('\n');
+
+      const htmlBody = `
+        <div style="font-family: Arial, sans-serif; max-width: 640px; margin: 0 auto; background: #0d0d0d; color: #f5f5f5; border: 2px solid #D4AF37; border-radius: 12px; overflow: hidden;">
+          <div style="background: #1a150b; padding: 18px 24px; border-bottom: 1px solid #D4AF37;">
+            <h2 style="margin: 0; color: #FFE885; font-size: 18px;">INTERNATIONAL BREEDS REGISTRY (INBR)</h2>
+            <p style="margin: 4px 0 0; color: #cccccc; font-size: 12px;">Nuevo mensaje desde el formulario de Contacto</p>
+          </div>
+          <div style="padding: 20px 24px; font-size: 14px; line-height: 1.5;">
+            <p><strong style="color: #FFE885;">Nombre:</strong> ${escapeHtml(cleanName)}</p>
+            <p><strong style="color: #FFE885;">Correo del remitente:</strong> ${escapeHtml(cleanEmail)}</p>
+            <p><strong style="color: #FFE885;">Asunto:</strong> ${escapeHtml(cleanSubject || 'Consulta General')}</p>
+            <div style="margin-top: 16px; padding: 14px; background: #141414; border-left: 3px solid #D4AF37; white-space: pre-wrap;">${escapeHtml(cleanMessage)}</div>
+          </div>
+        </div>
+      `;
+
+      const emailResult = await sendInbrNotificationEmail({
+        subject: `[INBR Contacto] ${cleanSubject || 'Nueva Consulta'} - ${cleanName}`,
+        textBody,
+        htmlBody,
+        replyTo: cleanEmail,
+      });
+
+      res.json({
+        success: true,
+        emailSent: emailResult.sent,
+        emailRecipient: emailResult.recipient,
+      });
+    } catch (err: any) {
+      console.error('[Server Contact] Error:', err);
+      res.status(500).json({ success: false, error: err?.message || 'Error procesando el mensaje de contacto.' });
+    }
+  });
+
+  app.post('/api/tramites/status', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const { trackingFolio, status, adminNotes } = req.body || {};
+      const allowedStatus = new Set(['RECIBIDO', 'EN_REVISION', 'APROBADO', 'RECHAZADO']);
+      if (!trackingFolio || !allowedStatus.has(status)) {
+        res.status(400).json({ success: false, error: 'Folio o estado inválido.' });
+        return;
+      }
+
+      const { data: existingRow } = await supabaseAdmin
+        .from('site_settings')
+        .select('value')
+        .eq('key', 'online_tramites_inbox')
+        .maybeSingle();
+
+      const raw = existingRow?.value;
+      const list = Array.isArray(typeof raw === 'string' ? JSON.parse(raw) : raw)
+        ? (typeof raw === 'string' ? JSON.parse(raw) : raw)
+        : [];
+
+      const updated = list.map((item: any) =>
+        item.trackingFolio === trackingFolio
+          ? {
+              ...item,
+              status,
+              adminNotes: typeof adminNotes === 'string' ? adminNotes : item.adminNotes,
+              updatedAt: new Date().toISOString(),
+            }
+          : item
+      );
+
+      const { error } = await supabaseAdmin
+        .from('site_settings')
+        .upsert({ key: 'online_tramites_inbox', value: updated }, { onConflict: 'key' });
+
+      if (error) {
+        res.status(500).json({ success: false, error: error.message });
+        return;
+      }
+
+      res.json({ success: true, items: updated });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Error actualizando estado del trámite' });
     }
   });
 

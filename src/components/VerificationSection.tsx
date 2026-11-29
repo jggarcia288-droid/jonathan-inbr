@@ -286,7 +286,7 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
             <div className="mt-6 pt-4 border-t border-neutral-800 flex items-center justify-between text-xs text-neutral-400 font-mono">
               <div className="flex items-center gap-2">
                 <QrCode className="w-4 h-4 text-[#D4AF37]" />
-                <span>Sello Notarial Criptográfico SHA-256 Validado</span>
+                <span>Sello Oficial Criptográfico SHA-256 Validado</span>
               </div>
               <span className="text-emerald-400 font-bold">ESTADO: ACTIVO</span>
             </div>

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useTranslation } from '../context/LanguageContext';
-import { Mail, Phone, MapPin, MessageSquare, Send, CheckCircle2, Globe, Clock } from 'lucide-react';
+import { Mail, Phone, MapPin, MessageSquare, Send, CheckCircle2, Clock, Loader2, AlertCircle } from 'lucide-react';
 
 export const ContactSection: React.FC = () => {
   const { t } = useTranslation();
@@ -10,11 +10,33 @@ export const ContactSection: React.FC = () => {
     subject: '',
     message: '',
   });
+  const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [isSent, setIsSent] = useState(false);
+  const [emailSentDirectly, setEmailSentDirectly] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSent(true);
+    setSendError(null);
+    setIsSending(true);
+    try {
+      const res = await fetch('/api/contact/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(formData),
+      });
+      const json = await res.json();
+      if (!res.ok || !json?.success) {
+        setSendError(json?.error || 'No se pudo enviar el mensaje. Intenta de nuevo o escríbenos directo a inbr.oficial@gmail.com.');
+        return;
+      }
+      setEmailSentDirectly(Boolean(json.emailSent));
+      setIsSent(true);
+    } catch {
+      setSendError('Error de conexión al enviar el mensaje. Puedes escribirnos directamente a inbr.oficial@gmail.com.');
+    } finally {
+      setIsSending(false);
+    }
   };
 
   return (
@@ -100,6 +122,13 @@ export const ContactSection: React.FC = () => {
           <div className="lg:col-span-7 rounded-3xl bg-[#141414] border border-[#C9A86A]/30 p-8 shadow-2xl">
             {!isSent ? (
               <form onSubmit={handleSubmit} className="space-y-4">
+                {sendError && (
+                  <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-500/70 text-xs text-rose-200 flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
+                    <span>{sendError}</span>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
@@ -157,10 +186,11 @@ export const ContactSection: React.FC = () => {
 
                 <button
                   type="submit"
-                  className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-xl font-bold text-xs sm:text-sm text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all shadow-xl"
+                  disabled={isSending}
+                  className="w-full flex items-center justify-center gap-2 py-3.5 px-6 rounded-xl font-bold text-xs sm:text-sm text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all shadow-xl disabled:opacity-60 cursor-pointer"
                 >
-                  <Send className="w-4 h-4" />
-                  <span>{t('contact.send')}</span>
+                  {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                  <span>{isSending ? 'Enviando a inbr.oficial@gmail.com...' : t('contact.send')}</span>
                 </button>
               </form>
             ) : (
@@ -170,14 +200,29 @@ export const ContactSection: React.FC = () => {
                   {t('contact.success')}
                 </h4>
                 <p className="text-xs text-neutral-300 max-w-sm mx-auto">
-                  Hemos canalizado tu mensaje al departamento de registro correspondiente. Recibirás respuesta vía WhatsApp o correo electrónico.
+                  {emailSentDirectly
+                    ? 'Tu mensaje fue enviado directamente al correo inbr.oficial@gmail.com y canalizado al panel de administración.'
+                    : 'Hemos registrado tu consulta en el sistema oficial INBR. También puedes abrir una copia directa a inbr.oficial@gmail.com abajo.'}
                 </p>
-                <button
-                  onClick={() => setIsSent(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-300 bg-neutral-800 hover:text-white"
-                >
-                  Enviar Otro Mensaje
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-3">
+                  <a
+                    href={`mailto:inbr.oficial@gmail.com?subject=${encodeURIComponent(formData.subject || 'Consulta INBR')}&body=${encodeURIComponent(`Nombre: ${formData.name}\nCorreo: ${formData.email}\n\n${formData.message}`)}`}
+                    className="px-4 py-2 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1B160C] border border-[#D4AF37] hover:bg-[#2A2012] inline-flex items-center gap-1.5"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[#D4AF37]" />
+                    <span>Enviar Copia a inbr.oficial@gmail.com</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSent(false);
+                      setFormData({ name: '', email: '', subject: '', message: '' });
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-300 bg-neutral-800 hover:text-white cursor-pointer"
+                  >
+                    Enviar Otro Mensaje
+                  </button>
+                </div>
               </div>
             )}
           </div>

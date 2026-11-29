@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from '../context/LanguageContext';
+import { useAuth } from '../hooks/useAuth';
 import { 
   useDynamicContent, 
   syncTeamToSupabase, 
@@ -34,6 +35,8 @@ interface TeamSectionProps {
 export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) => {
   const { t } = useTranslation();
   const { content } = useDynamicContent();
+  const { user, isAuthenticated } = useAuth();
+  const isMaster = Boolean(isAuthenticated && user?.role === 'MASTER');
   const [activeTab, setActiveTab] = useState<'executive' | 'representatives' | 'judges'>('executive');
 
   // Editable lists with automatic Supabase sync
@@ -42,11 +45,18 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
   const [judgList, setJudgList] = useState<TeamJudge[]>(content.judgesList || []);
 
   const [isEditMode, setIsEditMode] = useState<boolean>(false);
+  const effectiveEditMode = isMaster && isEditMode;
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [savedMemberId, setSavedMemberId] = useState<string | null>(null);
   const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState<{ url: string; name: string; title: string } | null>(null);
   const autosaveTimerRef = useRef<any>(null);
+
+  useEffect(() => {
+    if (!isMaster && isEditMode) {
+      setIsEditMode(false);
+    }
+  }, [isMaster, isEditMode]);
 
   // Keep in sync when content updates from Supabase or storage
   useEffect(() => {
@@ -61,12 +71,13 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
     }
   }, [content.executiveTeam, content.representativesList, content.judgesList]);
 
-  // AUTOSAVE function to Supabase
+  // AUTOSAVE function to Supabase (Master only)
   const triggerAutosave = (
     nextExec: ExecutiveTeamMember[] = execTeam,
     nextRep: TeamRepresentative[] = repList,
     nextJudg: TeamJudge[] = judgList
   ) => {
+    if (!isMaster) return;
     setSaveStatus('saving');
     if (autosaveTimerRef.current) {
       clearTimeout(autosaveTimerRef.current);
@@ -91,6 +102,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
 
   // Manual save for a single member
   const handleSaveSingleMember = async (id: string) => {
+    if (!isMaster) return;
     setSavedMemberId(id);
     setSaveStatus('saving');
     const res = await syncTeamToSupabase({
@@ -113,6 +125,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
 
   // Manual save all
   const handleSaveAll = async () => {
+    if (!isMaster) return;
     setSaveStatus('saving');
     const res = await syncTeamToSupabase({
       executiveTeam: execTeam,
@@ -218,8 +231,9 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
     }
   };
 
-  // Handle photo upload directly
+  // Handle photo upload directly (Master only)
   const handleUploadPhoto = async (type: 'exec' | 'rep' | 'judg', id: string, file: File) => {
+    if (!isMaster) return;
     try {
       const url = await uploadCmsImage(file);
       if (type === 'exec') handleUpdateExecutive(id, { image: url });
@@ -287,37 +301,39 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
             {content.teamSubtitle || t('team.subtitle')}
           </p>
 
-          {/* Action Bar: Toggle Modo Edición y Panel Maestro */}
-          <div className="flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => setIsEditMode(!isEditMode)}
-              className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs sm:text-sm shadow-xl transition-all cursor-pointer ${
-                isEditMode
-                  ? 'bg-amber-400 text-black border-2 border-white'
-                  : 'bg-gold-gradient text-black hover:scale-105 active:scale-95'
-              }`}
-            >
-              <Edit3 className="w-4 h-4 text-black" />
-              <span>{isEditMode ? '✓ Finalizar Edición de Equipo' : '✏️ Modo Edición con Botones de Guardar (Supabase)'}</span>
-            </button>
-
-            {onOpenAdminPanel && (
+          {/* Action Bar: Toggle Modo Edición y Panel Maestro (Exclusivo Administrador Maestro) */}
+          {isMaster && (
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={onOpenAdminPanel}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#18140B] border border-[#D4AF37]/70 text-xs sm:text-sm font-bold text-[#FFE885] hover:bg-[#2A2010] transition-all cursor-pointer"
-                title="Abrir Panel Maestro para configuración avanzada"
+                onClick={() => setIsEditMode(!isEditMode)}
+                className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl font-black text-xs sm:text-sm shadow-xl transition-all cursor-pointer ${
+                  effectiveEditMode
+                    ? 'bg-amber-400 text-black border-2 border-white'
+                    : 'bg-gold-gradient text-black hover:scale-105 active:scale-95'
+                }`}
               >
-                <Settings className="w-4 h-4 text-[#D4AF37]" />
-                <span>Panel Maestro Completo</span>
+                <Edit3 className="w-4 h-4 text-black" />
+                <span>{effectiveEditMode ? '✓ Finalizar Edición de Equipo' : '✏️ Modo Edición con Botones de Guardar (Supabase)'}</span>
               </button>
-            )}
-          </div>
+
+              {onOpenAdminPanel && (
+                <button
+                  type="button"
+                  onClick={onOpenAdminPanel}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#18140B] border border-[#D4AF37]/70 text-xs sm:text-sm font-bold text-[#FFE885] hover:bg-[#2A2010] transition-all cursor-pointer"
+                  title="Abrir Panel Maestro para configuración avanzada"
+                >
+                  <Settings className="w-4 h-4 text-[#D4AF37]" />
+                  <span>Panel Maestro Completo</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* BARRA DE HERRAMIENTAS DE EDICIÓN CON AUTOGUARDADO EN SUPABASE */}
-        {isEditMode && (
+        {/* BARRA DE HERRAMIENTAS DE EDICIÓN CON AUTOGUARDADO EN SUPABASE (EXCLUSIVO MASTER) */}
+        {effectiveEditMode && (
           <div className="mb-10 p-5 rounded-3xl bg-[#12100B] border-2 border-[#D4AF37] shadow-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 animate-fadeIn">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
@@ -449,11 +465,11 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
               <div
                 key={member.id || idx}
                 className={`relative rounded-2xl bg-[#141414] border p-6 flex flex-col items-center text-center transition-all duration-300 shadow-xl ${
-                  isEditMode ? 'border-[#D4AF37] bg-[#100E0A]' : 'border-[#C9A86A]/30 hover:border-[#C9A86A] hover:shadow-[0_8px_30px_rgba(201,168,106,0.3)] hover:-translate-y-1.5'
+                  effectiveEditMode ? 'border-[#D4AF37] bg-[#100E0A]' : 'border-[#C9A86A]/30 hover:border-[#C9A86A] hover:shadow-[0_8px_30px_rgba(201,168,106,0.3)] hover:-translate-y-1.5'
                 }`}
               >
                 {/* Delete button if in edit mode */}
-                {isEditMode && (
+                {effectiveEditMode && (
                   <button
                     type="button"
                     onClick={() => handleDeleteExecutive(member.id)}
@@ -484,7 +500,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                     )}
                   </div>
 
-                  {isEditMode ? (
+                  {effectiveEditMode ? (
                     <label className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-gold-gradient text-black text-[10px] font-bold shadow-md cursor-pointer hover:brightness-110 flex items-center gap-1 whitespace-nowrap">
                       <UploadCloud className="w-3 h-3 text-black" />
                       <span>Subir Foto</span>
@@ -510,7 +526,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                 </div>
 
                 {/* Campos: Vista Normal o Modo Edición */}
-                {!isEditMode ? (
+                {!effectiveEditMode ? (
                   <>
                     <h3 className="text-xl font-bold text-white font-serif-luxury mb-1 group-hover:text-[#FFE885] transition-colors">
                       {member.name}
@@ -584,10 +600,10 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                 <div
                   key={rep.id || idx}
                   className={`relative rounded-2xl bg-[#141414] border p-6 flex flex-col items-center text-center transition-all duration-300 shadow-xl ${
-                    isEditMode ? 'border-[#D4AF37] bg-[#100E0A]' : 'border border-[#C9A86A]/30 hover:border-[#C9A86A] hover:shadow-[0_8px_30px_rgba(201,168,106,0.3)] hover:-translate-y-1.5'
+                    effectiveEditMode ? 'border-[#D4AF37] bg-[#100E0A]' : 'border border-[#C9A86A]/30 hover:border-[#C9A86A] hover:shadow-[0_8px_30px_rgba(201,168,106,0.3)] hover:-translate-y-1.5'
                   }`}
                 >
-                  {isEditMode && (
+                  {effectiveEditMode && (
                     <button
                       type="button"
                       onClick={() => handleDeleteRepresentative(rep.id)}
@@ -612,7 +628,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                     </div>
                     <span className="absolute top-0 right-0 text-2xl shadow-sm">{rep.flag}</span>
 
-                    {isEditMode ? (
+                    {effectiveEditMode ? (
                       <label className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-gold-gradient text-black text-[10px] font-bold shadow-md cursor-pointer hover:brightness-110 flex items-center gap-1 whitespace-nowrap">
                         <UploadCloud className="w-3 h-3 text-black" />
                         <span>Subir Foto</span>
@@ -637,7 +653,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                     )}
                   </div>
 
-                  {!isEditMode ? (
+                  {!effectiveEditMode ? (
                     <>
                       <h3 className="text-xl font-bold text-white font-serif-luxury mb-1 group-hover:text-[#FFE885] transition-colors">
                         {rep.name}
@@ -737,10 +753,10 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                   <div
                     key={judge.id || idx}
                     className={`relative rounded-2xl bg-[#141414] border p-6 flex flex-col items-center text-center transition-all duration-300 justify-between shadow-xl ${
-                      isEditMode ? 'border-[#D4AF37] bg-[#100E0A]' : 'border-[#C9A86A]/30 hover:border-[#C9A86A] hover:shadow-[0_8px_30px_rgba(201,168,106,0.3)] hover:-translate-y-1.5'
+                      effectiveEditMode ? 'border-[#D4AF37] bg-[#100E0A]' : 'border-[#C9A86A]/30 hover:border-[#C9A86A] hover:shadow-[0_8px_30px_rgba(201,168,106,0.3)] hover:-translate-y-1.5'
                     }`}
                   >
-                    {isEditMode && (
+                    {effectiveEditMode && (
                       <button
                         type="button"
                         onClick={() => handleDeleteJudge(judge.id)}
@@ -765,7 +781,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                           />
                         </div>
 
-                        {isEditMode ? (
+                        {effectiveEditMode ? (
                           <label className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-gold-gradient text-black text-[10px] font-bold shadow-md cursor-pointer hover:brightness-110 flex items-center gap-1 whitespace-nowrap">
                             <UploadCloud className="w-3 h-3 text-black" />
                             <span>Subir Foto</span>
@@ -790,7 +806,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                         )}
                       </div>
 
-                      {!isEditMode ? (
+                      {!effectiveEditMode ? (
                         <>
                           <h3 className="text-xl font-bold text-white font-serif-luxury mb-1 group-hover:text-[#FFE885] transition-colors">
                             {judge.name}
@@ -871,7 +887,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                       )}
                     </div>
 
-                    {!isEditMode && (
+                    {!effectiveEditMode && (
                       <div className="w-full pt-3 border-t border-neutral-800 text-[11px] text-neutral-400 flex items-center justify-between">
                         <span>Acreditación:</span>
                         <span className="font-mono text-emerald-400 font-bold">LICENCIA ACTIVA</span>

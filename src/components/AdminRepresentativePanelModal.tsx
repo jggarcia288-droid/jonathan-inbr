@@ -6,6 +6,10 @@ import {
   fetchAllSupabaseFranquicias, 
   updateFranquiciaPrintPermission,
   uploadLiveCamadaVideo,
+  fetchOnlineTramites,
+  updateOnlineTramiteStatus,
+  OnlineTramiteRecord,
+  TramiteProcedureType,
   supabase 
 } from '../lib/supabase';
 import { buildEightGenPedigree } from '../utils/pedigreeResolver';
@@ -109,7 +113,8 @@ import {
   ShieldAlert,
   Menu,
   MoreVertical,
-  Sliders
+  Sliders,
+  Inbox
 } from 'lucide-react';
 import { useNotifications } from '../context/NotificationContext';
 
@@ -265,6 +270,47 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
       loadLogsFromSupabase();
     }
   }, [activeTab, user?.role]);
+
+  // =========================================================================
+  // ONLINE TRÁMITES INBOX STATE (F1, PERMANENTE, HOMOLOGACIÓN, CAMADA, CAMBIO)
+  // =========================================================================
+  const [tramitesList, setTramitesList] = useState<OnlineTramiteRecord[]>([]);
+  const [isLoadingTramites, setIsLoadingTramites] = useState<boolean>(false);
+  const [tramiteFilter, setTramiteFilter] = useState<'ALL' | TramiteProcedureType>('ALL');
+  const [updatingTramiteFolio, setUpdatingTramiteFolio] = useState<string | null>(null);
+
+  const loadTramites = async () => {
+    setIsLoadingTramites(true);
+    try {
+      const items = await fetchOnlineTramites();
+      setTramitesList(items);
+    } finally {
+      setIsLoadingTramites(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen && activeTab === 'tramites') {
+      loadTramites();
+    }
+  }, [isOpen, activeTab]);
+
+  const handleChangeTramiteStatus = async (
+    trackingFolio: string,
+    status: 'RECIBIDO' | 'EN_REVISION' | 'APROBADO' | 'RECHAZADO'
+  ) => {
+    setUpdatingTramiteFolio(trackingFolio);
+    try {
+      const res = await updateOnlineTramiteStatus(trackingFolio, status);
+      if (res.success && Array.isArray(res.items)) {
+        setTramitesList(res.items);
+      } else {
+        await loadTramites();
+      }
+    } finally {
+      setUpdatingTramiteFolio(null);
+    }
+  };
 
   // Tab change handler for sidebar navigation (allows non-admins to view while restricting controls inside each component)
   const handleTabChange = (targetTab: AdminTabKey) => {
@@ -1182,7 +1228,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
             fieldModified: `puede_imprimir (${r.name})`,
             previousValue: r.canPrint ? 'AUTORIZADO' : 'REVOCADO',
             newValue: nextVal ? 'AUTORIZADO' : 'REVOCADO',
-            details: `Permiso notarial de impresión actualizado para ${r.name}: ${nextVal ? 'HABILITADO' : 'SUSPENDIDO'}.`,
+            details: `Permiso oficial de impresión actualizado para ${r.name}: ${nextVal ? 'HABILITADO' : 'SUSPENDIDO'}.`,
           });
           return { ...r, canPrint: nextVal };
         }
@@ -1378,6 +1424,18 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>Trámites</span>
+              </button>
+
+              <button
+                onClick={() => handleTabChange('tramites')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  activeTab === 'tramites'
+                    ? 'bg-gold-gradient text-black shadow font-black'
+                    : 'text-neutral-300 hover:text-white bg-[#1A1813] border border-neutral-800'
+                }`}
+              >
+                <Inbox className="w-3.5 h-3.5" />
+                <span>Trámites Web</span>
               </button>
 
               <button
@@ -1663,18 +1721,19 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   {activeTab === 'visual_editor' && '1. Editor Visual Web'}
                   {activeTab === 'designer' && '2. Diseñador Pedigrí'}
                   {activeTab === 'excel_database' && '3. Base de Datos Excel'}
-                  {activeTab === 'directiva' && '4. Directiva Ejecutiva'}
-                  {activeTab === 'judges' && '5. Jueces Oficiales'}
-                  {activeTab === 'representatives' && '6. Representantes'}
-                  {activeTab === 'champions' && '7. Campeones & Puntos'}
-                  {activeTab === 'gallery' && '8. Galería Oficial'}
-                  {activeTab === 'special_edition' && '9. Edición Especial'}
-                  {activeTab === 'certifications' && '10. Certificaciones'}
-                  {activeTab === 'search' && '11. Búsqueda Ejemplares'}
-                  {activeTab === 'litters' && '12. Registro de Camadas'}
-                  {activeTab === 'content' && '13. Contenidos CMS'}
-                  {activeTab === 'activity_logs' && '14. Auditoría y Logs'}
-                  {activeTab === 'publish_guide' && '15. Guía de Publicación'}
+                  {activeTab === 'tramites' && '4. Trámites en Línea Recibidos'}
+                  {activeTab === 'directiva' && '5. Directiva Ejecutiva'}
+                  {activeTab === 'judges' && '6. Jueces Oficiales'}
+                  {activeTab === 'representatives' && '7. Representantes'}
+                  {activeTab === 'champions' && '8. Campeones & Puntos'}
+                  {activeTab === 'gallery' && '9. Galería Oficial'}
+                  {activeTab === 'special_edition' && '10. Edición Especial'}
+                  {activeTab === 'certifications' && '11. Certificaciones'}
+                  {activeTab === 'search' && '12. Búsqueda Ejemplares'}
+                  {activeTab === 'litters' && '13. Registro de Camadas'}
+                  {activeTab === 'content' && '14. Contenidos CMS'}
+                  {activeTab === 'activity_logs' && '15. Auditoría y Logs'}
+                  {activeTab === 'publish_guide' && '16. Guía de Publicación'}
                 </span>
               </div>
 
@@ -1684,7 +1743,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gold-gradient text-black font-black text-xs shadow-md hover:brightness-110 active:scale-95 transition-all cursor-pointer shrink-0"
               >
                 <MoreVertical className="w-3.5 h-3.5" />
-                <span>Módulos (15)</span>
+                <span>Módulos (16)</span>
                 <ChevronDown className={`w-3.5 h-3.5 transition-transform ${mobileAdminMenuOpen ? 'rotate-180' : ''}`} />
               </button>
             </div>
@@ -1699,18 +1758,19 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   { id: 'visual_editor', label: '1. Editor Visual Web (WYSIWYG)', icon: Layers, desc: 'Edición en vivo de la página web' },
                   { id: 'designer', label: '2. Diseñador: Pedigrí y Credenciales', icon: Sliders, desc: 'Arrastrar coordenadas y textos' },
                   { id: 'excel_database', label: '3. Base de Datos Excel / Perros', icon: FileSpreadsheet, desc: `Consultar ${dogs.length} registros oficiales` },
-                  { id: 'directiva', label: '4. Directiva Ejecutiva INBR', icon: ShieldCheck, desc: 'Gestión de mesa directiva' },
-                  { id: 'judges', label: '5. Jueces Oficiales Homologados', icon: Award, desc: 'Listado y edición de jueces' },
-                  { id: 'representatives', label: '6. Representantes & Delegados', icon: Users, desc: 'Gestión y permisos de impresión' },
-                  { id: 'champions', label: '7. Campeones Oficiales & Puntos', icon: Trophy, desc: '17 campeones oficiales INBR' },
-                  { id: 'gallery', label: '8. Galería Oficial de Campeones', icon: ImageIcon, desc: 'Fotografías y pistas oficiales' },
-                  { id: 'special_edition', label: '9. Edición Especial de Pedigrí', icon: Sparkles, desc: 'Certificados dorados y plateados' },
-                  { id: 'certifications', label: '10. Nuestras Certificaciones', icon: FileText, desc: 'Notarías y sellos internacionales' },
-                  { id: 'search', label: '11. Búsqueda y Verificación', icon: Search, desc: 'Buscar por registro o microchip' },
-                  { id: 'litters', label: '12. Registro de Camadas y Videos', icon: Video, desc: 'Carga de camadas y cachorros' },
-                  { id: 'content', label: '13. Textos y Secciones CMS', icon: Edit3, desc: 'Títulos, avisos y visibilidad' },
-                  { id: 'activity_logs', label: '14. Auditoría y Logs Inmutables', icon: Lock, desc: 'Trazabilidad de modificaciones' },
-                  { id: 'publish_guide', label: '15. Guía de Publicación & Dominio', icon: Rocket, desc: 'Instrucciones para Hostinger y dominio' },
+                  { id: 'tramites', label: '4. Trámites en Línea Recibidos', icon: Inbox, desc: 'F1, Permanente, Homologación, Camada y Cambio de Propietario' },
+                  { id: 'directiva', label: '5. Directiva Ejecutiva INBR', icon: ShieldCheck, desc: 'Gestión de mesa directiva' },
+                  { id: 'judges', label: '6. Jueces Oficiales Homologados', icon: Award, desc: 'Listado y edición de jueces' },
+                  { id: 'representatives', label: '7. Representantes & Delegados', icon: Users, desc: 'Gestión y permisos de impresión' },
+                  { id: 'champions', label: '8. Campeones Oficiales & Puntos', icon: Trophy, desc: '17 campeones oficiales INBR' },
+                  { id: 'gallery', label: '9. Galería Oficial de Campeones', icon: ImageIcon, desc: 'Fotografías y pistas oficiales' },
+                  { id: 'special_edition', label: '10. Edición Especial de Pedigrí', icon: Sparkles, desc: 'Certificados dorados y plateados' },
+                  { id: 'certifications', label: '11. Nuestras Certificaciones', icon: FileText, desc: 'Notarías y sellos internacionales' },
+                  { id: 'search', label: '12. Búsqueda y Verificación', icon: Search, desc: 'Buscar por registro o microchip' },
+                  { id: 'litters', label: '13. Registro de Camadas y Videos', icon: Video, desc: 'Carga de camadas y cachorros' },
+                  { id: 'content', label: '14. Textos y Secciones CMS', icon: Edit3, desc: 'Títulos, avisos y visibilidad' },
+                  { id: 'activity_logs', label: '15. Auditoría y Logs Inmutables', icon: Lock, desc: 'Trazabilidad de modificaciones' },
+                  { id: 'publish_guide', label: '16. Guía de Publicación & Dominio', icon: Rocket, desc: 'Instrucciones para Hostinger y dominio' },
                 ].map((item) => {
                   const Icon = item.icon;
                   const isAct = activeTab === item.id;
@@ -1951,7 +2011,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       </div>
                     </div>
                     <p className="text-xs text-neutral-300 max-w-2xl pt-1 leading-relaxed">
-                      Sube tus bases de datos genealógicas en formato <code className="text-[#FFE885] font-mono">.xlsx</code> o <code className="text-[#FFE885] font-mono">.csv</code>. Los ejemplares se integran al instante en la memoria del sistema y quedan disponibles para certificados, genogramas y verificación notarial.
+                      Sube tus bases de datos genealógicas en formato <code className="text-[#FFE885] font-mono">.xlsx</code> o <code className="text-[#FFE885] font-mono">.csv</code>. Los ejemplares se integran al instante en la memoria del sistema y quedan disponibles para certificados, genogramas y verificación oficial.
                     </p>
                   </div>
 
@@ -2112,7 +2172,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       </h4>
                     </div>
                     <p className="text-xs text-neutral-300 max-w-2xl">
-                      Consulta directa a la base de datos de Supabase. Busca por microchip ISO (15 dígitos), folio de registro notariado (ej: INBR-777-TAHONA) o nombre del ejemplar.
+                      Consulta directa a la base de datos de Supabase. Busca por microchip ISO (15 dígitos), folio de registro oficial (ej: INBR-777-TAHONA) o nombre del ejemplar.
                     </p>
                   </div>
 
@@ -2310,7 +2370,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                             </div>
 
                             <p className="text-xs sm:text-sm text-neutral-300 leading-relaxed max-w-2xl">
-                              Ejemplar canino avalado bajo normativas del International Numeric Breeding Registry (INBR). Con registro genealógico oficial, certificación notarial y trazabilidad por microchip de 15 dígitos.
+                              Ejemplar canino avalado bajo normativas del International Numeric Breeding Registry (INBR). Con registro genealógico oficial, certificación oficial y trazabilidad por microchip de 15 dígitos.
                             </p>
 
                             {/* Action Buttons Row */}
@@ -2341,7 +2401,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const dossier = `INBR FICHA OFICIAL DE EJEMPLAR\nNombre: ${activeSearchDog.name}\nFolio Notarial: ${activeSearchDog.regNumber}\nMicrochip: ${activeSearchDog.microchip}\nRaza: ${activeSearchDog.breed}\nVariedad: ${activeSearchDog.variety || 'Estándar'}\nSexo: ${activeSearchDog.gender}\nColor: ${activeSearchDog.color}\nFecha de Nacimiento: ${activeSearchDog.dob || 'Certificada'}\nPropietario: ${activeSearchDog.owner}\nCriador: ${activeSearchDog.breeder}\nSire (Padre): ${activeSearchDog.sire} [${activeSearchDog.sireReg || 'OFICIAL'}]\nDam (Madre): ${activeSearchDog.dam} [${activeSearchDog.damReg || 'OFICIAL'}]\nPuntos: ${activeSearchDog.points || 0}`;
+                                  const dossier = `INBR FICHA OFICIAL DE EJEMPLAR\nNombre: ${activeSearchDog.name}\nFolio Oficial: ${activeSearchDog.regNumber}\nMicrochip: ${activeSearchDog.microchip}\nRaza: ${activeSearchDog.breed}\nVariedad: ${activeSearchDog.variety || 'Estándar'}\nSexo: ${activeSearchDog.gender}\nColor: ${activeSearchDog.color}\nFecha de Nacimiento: ${activeSearchDog.dob || 'Certificada'}\nPropietario: ${activeSearchDog.owner}\nCriador: ${activeSearchDog.breeder}\nSire (Padre): ${activeSearchDog.sire} [${activeSearchDog.sireReg || 'OFICIAL'}]\nDam (Madre): ${activeSearchDog.dam} [${activeSearchDog.damReg || 'OFICIAL'}]\nPuntos: ${activeSearchDog.points || 0}`;
                                   handleCopyText(dossier, 'Ficha oficial completa copiada');
                                 }}
                                 className="flex items-center gap-2 px-4 py-3 rounded-xl bg-neutral-900 border border-neutral-700 hover:border-[#D4AF37] text-neutral-300 hover:text-white font-bold text-xs sm:text-sm transition-all shadow cursor-pointer"
@@ -2524,17 +2584,17 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
 
                         {/* Complete Specimen Data Panels - All visible, no truncations */}
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                          {/* Panel 1: Identificación Notarial & Microchip */}
+                          {/* Panel 1: Identificación Oficial & Microchip */}
                           <div className="p-5 rounded-2xl bg-[#0B0B0B] border border-[#D4AF37]/40 shadow space-y-3.5">
                             <div className="flex items-center gap-2 text-[#FFE885] font-bold font-serif-luxury text-sm border-b border-neutral-800 pb-2.5">
                               <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
-                              <span>Identificación Notarial</span>
+                              <span>Identificación Oficial</span>
                             </div>
 
                             <div className="space-y-2.5 text-xs font-mono">
                               <div>
                                 <span className="text-[10px] text-neutral-400 block uppercase font-bold tracking-wider">
-                                  N° Folio Notariado INBR
+                                  N° Folio Oficial INBR
                                 </span>
                                 <div className="flex items-center justify-between mt-1 p-2 rounded-xl bg-black border border-[#D4AF37]/50">
                                   <strong className="text-sm sm:text-base text-[#FFE885] font-black tracking-wide">
@@ -2624,7 +2684,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                             <div className="space-y-2.5 text-xs">
                               <div>
                                 <span className="text-[10px] text-neutral-400 font-mono uppercase block font-bold">
-                                  Propietario Notariado
+                                  Propietario Registrado
                                 </span>
                                 <strong className="text-white text-sm font-bold block mt-0.5">
                                   {activeSearchDog.owner}
@@ -2653,13 +2713,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                           </div>
                         </div>
 
-                        {/* Genealogía Oficial Notariada (Padres y Linaje Completo) */}
+                        {/* Genealogía Oficial Certificada (Padres y Linaje Completo) */}
                         <div className="p-5 sm:p-6 rounded-2xl bg-[#090806] border border-[#D4AF37]/50 shadow space-y-4">
                           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#D4AF37]/30 pb-3">
                             <div className="flex items-center gap-2">
                               <Crown className="w-4 h-4 text-[#D4AF37]" />
                               <h4 className="text-sm sm:text-base font-bold text-white font-serif-luxury">
-                                Genealogía Notariada (Linaje de 4 Generaciones)
+                                Genealogía Oficial (Linaje de 4 Generaciones)
                               </h4>
                             </div>
                             <span className="text-[11px] font-mono text-[#FFE885] bg-[#1E190E] px-2.5 py-0.5 rounded-lg border border-[#D4AF37]/40 w-fit">
@@ -2798,7 +2858,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       </h4>
                     </div>
                     <p className="text-xs text-neutral-300 mt-1">
-                      Diseño notariado con orígenes de 4 generaciones completas, sellos holográficos y validación QR oficial.
+                      Diseño oficial con orígenes de 4 generaciones completas, sellos holográficos y validación QR oficial.
                     </p>
                   </div>
 
@@ -2838,7 +2898,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       }`}
                     >
                       <FileText className="w-3.5 h-3.5" />
-                      <span>1. Frente Notariado</span>
+                      <span>1. Frente Oficial</span>
                     </button>
 
                     <button
@@ -2974,7 +3034,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                 )}
 
                 {/* ================================================================= */}
-                {/* VISTA 1: FRENTE OFICIAL NOTARIADO (#admin-printable-front)        */}
+                {/* VISTA 1: FRENTE OFICIAL INBR (#admin-printable-front)             */}
                 {/* ================================================================= */}
                 {generatorSide === 'front' && (
                   <div className="flex justify-center p-2 sm:p-4 bg-[#050505] rounded-2xl border border-neutral-800">
@@ -3006,7 +3066,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                             International Breeds Registry
                           </h1>
                           <span className="text-xs font-mono text-[#8C6B1F] tracking-widest font-bold uppercase block mt-0.5">
-                            Certificado Oficial de Registro Canino & Orígenes Notariados
+                            Certificado Oficial de Registro Canino & Orígenes Certificados
                           </span>
                         </div>
 
@@ -3036,7 +3096,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 <strong className="text-[#8C6B1F] font-mono text-sm sm:text-base">{selectedDog.regNumber || 'XXX'}</strong>
                               </div>
                               <div>
-                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">Microchip Notariado:</span>
+                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">Microchip Oficial:</span>
                                 <strong className="font-mono text-xs">{selectedDog.microchip || 'XXX'}</strong>
                               </div>
                               <div>
@@ -3081,7 +3141,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 CERTIFICACIÓN GENÉTICA INTERNACIONAL
                               </span>
                               <span className="text-[10px] font-mono text-neutral-500">
-                                Folio Seguro SHA-256 Notariado INBR
+                                Folio Seguro SHA-256 Oficial INBR
                               </span>
                             </div>
                           </div>
@@ -3091,7 +3151,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               Jonathan García
                             </div>
                             <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-mono block">
-                              Presidente / CEO Notario INBR
+                              Presidente / CEO INBR
                             </span>
                           </div>
                         </div>
@@ -3249,7 +3309,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 <span className="text-[10px] font-script font-bold text-neutral-800">Jonathan García</span>
                               </div>
                               <span className="font-bold uppercase text-[8px] text-neutral-700">
-                                NOTARIO OFICIAL INBR / PRESIDENT'S SEAL
+                                PRESIDENTE / CEO INBR • SELLO OFICIAL
                               </span>
                             </div>
                           </div>
@@ -3285,7 +3345,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                             <span className="text-[11px] font-black tracking-wider text-gold-gradient uppercase block leading-none">
                               INTERNATIONAL BREEDS REGISTRY
                             </span>
-                            <span className="text-[8px] font-mono text-neutral-400">CREDENTIAL ID • NOTARIADA</span>
+                            <span className="text-[8px] font-mono text-neutral-400">CREDENTIAL ID • OFICIAL</span>
                           </div>
                         </div>
                         <span className="text-[8px] font-mono px-2 py-0.5 rounded bg-[#D4AF37]/20 border border-[#D4AF37]/60 text-[#FFE885] font-bold">
@@ -3405,7 +3465,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 COMITÉ CINOLÓGICO DE JUECES
                               </span>
                               <span className="text-[10px] font-mono text-neutral-400">
-                                Certificación Oficial 2026 • Registro Notariado
+                                Certificación Oficial 2026 • Registro Oficial
                               </span>
                             </div>
                           </div>
@@ -3415,7 +3475,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               Jonathan García
                             </div>
                             <span className="text-[9px] uppercase tracking-wider text-neutral-400 font-mono block">
-                              Presidente / CEO Notario INBR
+                              Presidente / CEO INBR
                             </span>
                           </div>
                         </div>
@@ -3567,7 +3627,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     {/* Interactive Real-Time Validation Checklist */}
                     <div className="p-4 rounded-2xl bg-[#090909] border border-neutral-800 space-y-2.5">
                       <span className="text-xs font-mono font-bold text-[#FFE885] uppercase block">
-                        Criterios Notariales de Validación de Video en Tiempo Real:
+                        Criterios Oficiales de Validación de Video en Tiempo Real:
                       </span>
                       
                       <div className="space-y-2 text-xs text-neutral-300">
@@ -4174,12 +4234,12 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     {/* Notices & Sections Texts */}
                     <div className="p-5 rounded-2xl bg-[#090909] border border-neutral-800 space-y-3">
                       <span className="text-xs font-mono font-bold text-[#FFE885] uppercase block border-b border-neutral-800 pb-2">
-                        2. Avisos Notariales y Secciones
+                        2. Avisos Oficiales y Secciones
                       </span>
 
                       <div>
                         <label className="text-[10px] font-mono text-neutral-400 uppercase font-bold block mb-1">
-                          Aviso Notarial / Banner Superior:
+                          Aviso Oficial / Banner Superior:
                         </label>
                         <textarea
                           rows={2}
@@ -4358,7 +4418,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                         </div>
                         <div>
                           <label className="text-[10px] font-mono text-neutral-400 uppercase font-bold block mb-1">
-                            Correo Notarial:
+                            Correo Oficial:
                           </label>
                           <input
                             type="text"
@@ -5376,7 +5436,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                         <div>
                           <span className="text-sm font-black text-white font-serif-luxury uppercase tracking-wide flex items-center gap-2">
                             <ShieldCheck className="w-4 h-4 text-[#FFE885]" />
-                            <span>11. Estándares Raciales Oficiales Notariados</span>
+                            <span>11. Estándares Raciales Oficiales</span>
                           </span>
                           <p className="text-[11px] text-neutral-400">
                             Gestiona las especificaciones anatómicas y morfológicas oficiales (cabeza, mordida, talla, cuerpo).
@@ -5486,13 +5546,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       </div>
                     </div>
 
-                    {/* 12. Certificaciones Notariales */}
+                    {/* 12. Certificaciones Oficiales */}
                     <div className="md:col-span-2 p-5 rounded-2xl bg-[#090909] border-2 border-[#D4AF37]/50 space-y-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-800 pb-3">
                         <div>
                           <span className="text-sm font-black text-white font-serif-luxury uppercase tracking-wide flex items-center gap-2">
                             <CheckCircle2 className="w-4 h-4 text-[#FFE885]" />
-                            <span>12. Certificaciones Notariales & Avales Internacionales</span>
+                            <span>12. Certificaciones Oficiales & Avales Internacionales</span>
                           </span>
                           <p className="text-[11px] text-neutral-400">
                             Administra los certificados oficiales emitidos (Pedigrí 4 Gen, Microchip ISO, Homologaciones).
@@ -5504,7 +5564,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                             const current = formData.certificationsList || [];
                             const newCert = {
                               id: `cert-${Date.now()}`,
-                              title: 'Nueva Certificación Notarial',
+                              title: 'Nueva Certificación Oficial',
                               desc: 'Descripción detallada de la validez legal y cinológica.',
                               badge: 'AVAL OFICIAL INBR',
                             };
@@ -5791,6 +5851,195 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
             )}
 
             {/* ========================================================================= */}
+            {/* TAB: TRÁMITES EN LÍNEA RECIBIDOS (F1, PERMANENTE, HOMOLOGACIÓN, CAMADA, CAMBIO) */}
+            {/* ========================================================================= */}
+            {activeTab === 'tramites' && (
+              <div className="p-4 sm:p-8 space-y-6 animate-fadeIn">
+                <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-r from-[#1E190E] via-[#14120D] to-[#1E190E] border-2 border-[#D4AF37]/50 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <div className="w-8 h-8 rounded-xl bg-gold-gradient text-black flex items-center justify-center font-bold shadow-md">
+                        <Inbox className="w-4 h-4" />
+                      </div>
+                      <h4 className="text-xl font-black text-white font-serif-luxury tracking-wide">
+                        Bandeja de Trámites en Línea Recibidos
+                      </h4>
+                    </div>
+                    <p className="text-xs text-neutral-300 max-w-2xl leading-relaxed">
+                      Consulta y gestiona las solicitudes enviadas por el público: Inicial F1, Registro Permanente, Homologación, Camada con Video en Vivo y Cambio de Propietario.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={loadTramites}
+                    disabled={isLoadingTramites}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#221A0F] border border-[#D4AF37] text-xs font-mono text-[#FFE885] hover:bg-gold-gradient hover:text-black transition-all shadow cursor-pointer shrink-0 disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingTramites ? 'animate-spin' : ''}`} />
+                    <span>{isLoadingTramites ? 'Actualizando...' : 'Actualizar Bandeja'}</span>
+                  </button>
+                </div>
+
+                {/* Filtros por tipo de trámite */}
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: 'ALL', label: `Todos (${tramitesList.length})` },
+                    { id: 'f1', label: 'Inicial F1' },
+                    { id: 'permanent', label: 'Permanente' },
+                    { id: 'homologation', label: 'Homologación' },
+                    { id: 'litter', label: 'Camada' },
+                    { id: 'owner_change', label: 'Cambio de Propietario' },
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setTramiteFilter(f.id as any)}
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        tramiteFilter === f.id
+                          ? 'bg-gold-gradient text-black shadow'
+                          : 'bg-black/70 border border-neutral-800 text-neutral-300 hover:border-[#D4AF37]/60'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Listado de trámites */}
+                <div className="space-y-4">
+                  {tramitesList
+                    .filter((item) => tramiteFilter === 'ALL' || item.procedureType === tramiteFilter)
+                    .map((item) => {
+                      const typeLabelMap: Record<TramiteProcedureType, string> = {
+                        f1: 'Inicial F1',
+                        permanent: 'Permanente',
+                        homologation: 'Homologación',
+                        litter: 'Camada',
+                        owner_change: 'Cambio de Propietario',
+                      };
+                      const attachmentEntries = Object.entries(item.attachments || {}).filter(
+                        ([, val]) => Boolean(val)
+                      );
+
+                      return (
+                        <div
+                          key={item.id || item.trackingFolio}
+                          className="p-5 rounded-2xl bg-black/80 border border-neutral-800 hover:border-[#D4AF37]/60 transition-all shadow-md space-y-4"
+                        >
+                          <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="px-2.5 py-0.5 rounded-full bg-[#2A2012] border border-[#D4AF37]/60 text-[10px] font-mono font-black text-[#FFE885]">
+                                  {item.trackingFolio}
+                                </span>
+                                <span className="px-2.5 py-0.5 rounded-full bg-neutral-900 border border-neutral-700 text-[10px] font-mono font-bold text-white uppercase">
+                                  {typeLabelMap[item.procedureType] || item.procedureType}
+                                </span>
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                                    item.status === 'APROBADO'
+                                      ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                                      : item.status === 'EN_REVISION'
+                                        ? 'bg-amber-950 text-amber-300 border-amber-700'
+                                        : item.status === 'RECHAZADO'
+                                          ? 'bg-rose-950 text-rose-300 border-rose-700'
+                                          : 'bg-sky-950 text-sky-300 border-sky-700'
+                                  }`}
+                                >
+                                  {item.status}
+                                </span>
+                              </div>
+                              <h5 className="text-base font-bold text-white">
+                                {item.dogName || 'Ejemplar sin nombre'}{' '}
+                                {item.regNumber ? (
+                                  <span className="text-xs font-mono text-[#D4AF37]">({item.regNumber})</span>
+                                ) : null}
+                              </h5>
+                              <p className="text-xs text-neutral-300">
+                                Solicitante: <strong className="text-white">{item.applicantName}</strong>
+                                {item.applicantPhone ? ` • Tel: ${item.applicantPhone}` : ''}
+                                {item.applicantEmail ? ` • Email: ${item.applicantEmail}` : ''}
+                              </p>
+                              <p className="text-[11px] font-mono text-neutral-500">
+                                Recibido: {new Date(item.createdAt).toLocaleString()}
+                              </p>
+                            </div>
+
+                            {/* Acciones de estado */}
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {(['EN_REVISION', 'APROBADO', 'RECHAZADO'] as const).map((nextStatus) => (
+                                <button
+                                  key={nextStatus}
+                                  type="button"
+                                  disabled={updatingTramiteFolio === item.trackingFolio || item.status === nextStatus}
+                                  onClick={() => handleChangeTramiteStatus(item.trackingFolio, nextStatus)}
+                                  className={`px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all cursor-pointer disabled:opacity-45 ${
+                                    nextStatus === 'APROBADO'
+                                      ? 'bg-emerald-900/70 hover:bg-emerald-700 text-emerald-200 border-emerald-600'
+                                      : nextStatus === 'EN_REVISION'
+                                        ? 'bg-amber-900/60 hover:bg-amber-700 text-amber-200 border-amber-600'
+                                        : 'bg-rose-950/80 hover:bg-rose-800 text-rose-200 border-rose-700'
+                                  }`}
+                                >
+                                  {nextStatus === 'EN_REVISION'
+                                    ? 'En Revisión'
+                                    : nextStatus === 'APROBADO'
+                                      ? 'Aprobar'
+                                      : 'Rechazar'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {/* Datos capturados */}
+                          {item.formPayload && (
+                            <details className="rounded-xl bg-[#0D0B08] border border-neutral-800 p-3 text-xs">
+                              <summary className="cursor-pointer font-mono font-bold text-[#FFE885]">
+                                Ver ficha completa de datos capturados
+                              </summary>
+                              <pre className="mt-2 text-[11px] font-mono text-neutral-300 whitespace-pre-wrap break-all max-h-52 overflow-y-auto">
+                                {JSON.stringify(item.formPayload, null, 2)}
+                              </pre>
+                            </details>
+                          )}
+
+                          {/* Archivos adjuntos / Video / Comprobantes */}
+                          {attachmentEntries.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              {attachmentEntries.map(([key, url]) => (
+                                <a
+                                  key={key}
+                                  href={url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#18140C] border border-[#D4AF37]/50 text-[11px] font-bold text-[#FFE885] hover:bg-[#251E10]"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5 text-[#D4AF37]" />
+                                  <span>{key}</span>
+                                </a>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                  {!isLoadingTramites &&
+                    tramitesList.filter((item) => tramiteFilter === 'ALL' || item.procedureType === tramiteFilter).length === 0 && (
+                      <div className="text-center py-12 p-6 rounded-2xl bg-black border border-neutral-800">
+                        <Inbox className="w-12 h-12 text-neutral-600 mx-auto mb-3" />
+                        <h5 className="text-sm font-bold text-white mb-1">Sin trámites recibidos en este filtro</h5>
+                        <p className="text-xs text-neutral-400">
+                          Cuando un cliente envíe F1, Permanente, Homologación, Camada o Cambio de Propietario aparecerá aquí con sus archivos y folios.
+                        </p>
+                      </div>
+                    )}
+                </div>
+              </div>
+            )}
+
+            {/* ========================================================================= */}
             {/* TAB 6: REGISTRO DE ACTIVIDAD Y AUDITORÍA (ACTIVITY LOGS)                  */}
             {/* ========================================================================= */}
             {activeTab === 'activity_logs' && (
@@ -5803,7 +6052,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                         <FileText className="w-4 h-4" />
                       </div>
                       <h4 className="text-xl font-black text-white font-serif-luxury tracking-wide">
-                        Registro Notarial de Actividad & Auditoría (Supabase Logs)
+                        Registro Oficial de Actividad & Auditoría (Supabase Logs)
                       </h4>
                     </div>
                     <p className="text-xs text-neutral-300 max-w-2xl leading-relaxed">
@@ -6195,7 +6444,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
               </div>
 
               <p className="text-xs text-neutral-300 mb-4 leading-relaxed">
-                Esta sección contiene herramientas de edición de contenidos CMS, control de franquicias y registros notariales de auditoría. Para continuar, introduce la contraseña del Administrador Maestro.
+                Esta sección contiene herramientas de edición de contenidos CMS, control de franquicias y registros oficiales de auditoría. Para continuar, introduce la contraseña del Administrador Maestro.
               </p>
 
               {adminGateError && (

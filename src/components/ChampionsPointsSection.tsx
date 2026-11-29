@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from '../context/LanguageContext';
+import { useAuth } from '../hooks/useAuth';
 import { 
   useDynamicContent, 
   CANONICAL_CHAMPIONS_LIST, 
@@ -35,6 +36,8 @@ interface ChampionsPointsSectionProps {
 export const ChampionsPointsSection: React.FC<ChampionsPointsSectionProps> = () => {
   const { t } = useTranslation();
   const { content } = useDynamicContent();
+  const { user, isAuthenticated } = useAuth();
+  const isMaster = Boolean(isAuthenticated && user?.role === 'MASTER');
 
   // Always merge with canonical champions so Bam Bam, Don Lee, etc. are 100% guaranteed
   const officialDynamicChampions = mergeWithCanonicalChampions(content.championsList);
@@ -82,8 +85,9 @@ export const ChampionsPointsSection: React.FC<ChampionsPointsSectionProps> = () 
     );
   });
 
-  // AUTOSAVE function to Supabase
+  // AUTOSAVE function to Supabase (Master only)
   const triggerAutosave = (updatedList: DynamicChampionItem[]) => {
+    if (!isMaster) return;
     setEditableList(updatedList);
     setSaveStatus('saving');
 
@@ -105,6 +109,7 @@ export const ChampionsPointsSection: React.FC<ChampionsPointsSectionProps> = () 
 
   // Manual save for single row
   const handleSaveSingleRow = async (id: string) => {
+    if (!isMaster) return;
     setSavedRowId(id);
     setSaveStatus('saving');
     const res = await syncChampionsToSupabase(editableList);
@@ -122,6 +127,7 @@ export const ChampionsPointsSection: React.FC<ChampionsPointsSectionProps> = () 
 
   // Manual save all
   const handleSaveAll = async () => {
+    if (!isMaster) return;
     setSaveStatus('saving');
     const res = await syncChampionsToSupabase(editableList);
     if (res.success) {
@@ -135,11 +141,13 @@ export const ChampionsPointsSection: React.FC<ChampionsPointsSectionProps> = () 
   };
 
   const handleUpdateItem = (id: string, patch: Partial<DynamicChampionItem>) => {
+    if (!isMaster) return;
     const updated = editableList.map((c) => (c.id === id ? { ...c, ...patch } : c));
     triggerAutosave(updated);
   };
 
   const handleAddNewChampion = () => {
+    if (!isMaster) return;
     const newChmp: DynamicChampionItem = {
       id: `chmp-${Date.now()}`,
       name: 'NUEVO CAMPEÓN',
@@ -153,6 +161,7 @@ export const ChampionsPointsSection: React.FC<ChampionsPointsSectionProps> = () 
   };
 
   const handleDeleteChampion = (id: string) => {
+    if (!isMaster) return;
     if (confirm('¿Eliminar este ejemplar de la base de datos de campeonatos?')) {
       const updated = editableList.filter((c) => c.id !== id);
       triggerAutosave(updated);
@@ -175,15 +184,17 @@ export const ChampionsPointsSection: React.FC<ChampionsPointsSectionProps> = () 
           </a>
 
           <div className="flex items-center gap-2">
-            {/* Botón de Administración y Autoguardado en Supabase */}
-            <button
-              type="button"
-              onClick={() => setIsAdminEditorOpen(!isAdminEditorOpen)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#2A2010] to-[#16120B] border border-[#D4AF37] text-xs font-bold text-[#FFE885] hover:brightness-110 shadow-md transition-all cursor-pointer"
-            >
-              <Settings className="w-3.5 h-3.5 text-[#D4AF37]" />
-              <span>{isAdminEditorOpen ? 'Cerrar Gestor de Campeones' : '⚙️ Editar & Agregar Campeones (Supabase)'}</span>
-            </button>
+            {/* Botón de Administración y Autoguardado en Supabase (Solo Master) */}
+            {isMaster && (
+              <button
+                type="button"
+                onClick={() => setIsAdminEditorOpen(!isAdminEditorOpen)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#2A2010] to-[#16120B] border border-[#D4AF37] text-xs font-bold text-[#FFE885] hover:brightness-110 shadow-md transition-all cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>{isAdminEditorOpen ? 'Cerrar Gestor de Campeones' : '⚙️ Editar & Agregar Campeones (Supabase)'}</span>
+              </button>
+            )}
 
             <a
               href="#salon-fama"
@@ -211,8 +222,8 @@ export const ChampionsPointsSection: React.FC<ChampionsPointsSectionProps> = () 
           </p>
         </div>
 
-        {/* PANEL DE ADMINISTRACIÓN Y AUTOGUARDADO EN SUPABASE (Para el Usuario / Jonathan García) */}
-        {isAdminEditorOpen && (
+        {/* PANEL DE ADMINISTRACIÓN Y AUTOGUARDADO EN SUPABASE (EXCLUSIVO MASTER) */}
+        {isMaster && isAdminEditorOpen && (
           <div className="mb-12 p-6 sm:p-8 rounded-3xl bg-[#12100B] border-2 border-[#D4AF37] shadow-[0_0_35px_rgba(212,175,55,0.3)] space-y-6 animate-fadeIn">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-neutral-800">
               <div>

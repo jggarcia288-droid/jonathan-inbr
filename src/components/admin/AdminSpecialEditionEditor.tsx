@@ -85,7 +85,7 @@ export const AdminSpecialEditionEditor: React.FC<AdminSpecialEditionEditorProps>
       name: 'NUEVO EJEMPLAR EDICIÓN ESPECIAL',
       category: 'Exotic Bull / Micro',
       regNumber: `INBR-SP-00${specialEditionList.length + 1}`,
-      owner: 'Propietario Notariado',
+      owner: 'Propietario Registrado',
       kennel: 'Kennel Internacional',
       height: '11.0 pulgadas',
       imageUrl: BREED_IMAGES.exoticBull,

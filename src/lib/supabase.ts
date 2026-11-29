@@ -50,6 +50,7 @@ export interface SupabasePerro {
   videos?: string[] | null;
   estado?: string | null;
   tipo_registro?: string | null;
+  paquete_vendido?: string | null;
 }
 
 /**
@@ -702,6 +703,170 @@ export async function testSupabaseConnection(): Promise<{ connected: boolean; la
     return { connected: true, latencyMs };
   } catch (err: any) {
     return { connected: false, error: err?.message || 'Error de conexión' };
+  }
+}
+
+export type TramiteProcedureType = 'f1' | 'permanent' | 'homologation' | 'litter' | 'owner_change';
+
+export interface OnlineTramiteRecord {
+  id: string;
+  trackingFolio: string;
+  procedureType: TramiteProcedureType;
+  applicantName: string;
+  applicantEmail: string;
+  applicantPhone: string;
+  dogName: string;
+  regNumber: string;
+  formPayload: Record<string, any>;
+  attachments: Record<string, string>;
+  status: 'RECIBIDO' | 'EN_REVISION' | 'APROBADO' | 'RECHAZADO';
+  adminNotes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export async function uploadTramiteAttachment(
+  file: File,
+  bucket: string = SUPABASE_BUCKETS.FOTOS_REGISTROS
+): Promise<string | null> {
+  try {
+    const base64Data = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result || ''));
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    if (!base64Data) return null;
+
+    const res = await fetch('/api/storage/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        imageBase64: base64Data,
+        filename: file.name,
+        bucket,
+        contentType: file.type || 'application/octet-stream',
+      }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.publicUrl) return String(json.publicUrl);
+    }
+  } catch (err) {
+    console.warn('uploadTramiteAttachment fallback:', err);
+  }
+
+  try {
+    const ext = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'bin';
+    const path = `tramite_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+    const { data, error } = await supabase.storage.from(bucket).upload(path, file, {
+      contentType: file.type || 'application/octet-stream',
+      upsert: true,
+    });
+    if (!error && data?.path) {
+      const { data: pub } = supabase.storage.from(bucket).getPublicUrl(data.path);
+      return pub?.publicUrl || null;
+    }
+  } catch {}
+  return null;
+}
+
+export async function submitOnlineTramite(payload: {
+  procedureType: TramiteProcedureType;
+  applicantName: string;
+  applicantEmail: string;
+  applicantPhone: string;
+  dogName: string;
+  regNumber?: string;
+  formPayload: Record<string, any>;
+  files?: Record<string, File | null | undefined>;
+  extraAttachments?: Record<string, string | null | undefined>;
+}): Promise<{ success: boolean; trackingFolio?: string; item?: OnlineTramiteRecord; emailSent?: boolean; emailRecipient?: string; error?: string }> {
+  try {
+    const uploadedAttachments: Record<string, string> = {};
+    if (payload.extraAttachments) {
+      for (const [k, v] of Object.entries(payload.extraAttachments)) {
+        if (v && typeof v === 'string') uploadedAttachments[k] = v;
+      }
+    }
+    if (payload.files) {
+      for (const [k, file] of Object.entries(payload.files)) {
+        if (file) {
+          const url = await uploadTramiteAttachment(file, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+          if (url) uploadedAttachments[k] = url;
+        }
+      }
+    }
+
+    const res = await fetch('/api/tramites/submit', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        procedureType: payload.procedureType,
+        applicantName: payload.applicantName,
+        applicantEmail: payload.applicantEmail,
+        applicantPhone: payload.applicantPhone,
+        dogName: payload.dogName,
+        regNumber: payload.regNumber || '',
+        formPayload: payload.formPayload,
+        attachments: uploadedAttachments,
+      }),
+    });
+
+    const json = await res.json();
+    if (res.ok && json?.success) {
+      return {
+        success: true,
+        trackingFolio: json.trackingFolio,
+        item: json.item,
+        emailSent: Boolean(json.emailSent),
+        emailRecipient: json.emailRecipient,
+      };
+    }
+    return { success: false, error: json?.error || 'No se pudo enviar el trámite en línea.' };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Error de conexión al enviar trámite.' };
+  }
+}
+
+export async function fetchOnlineTramites(): Promise<OnlineTramiteRecord[]> {
+  try {
+    const res = await fetch(`/api/tramites/list?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      const json = await res.json();
+      if (json?.success && Array.isArray(json.items)) return json.items;
+    }
+  } catch {}
+  try {
+    const { data } = await supabase
+      .from('site_settings')
+      .select('value')
+      .eq('key', 'online_tramites_inbox')
+      .maybeSingle();
+    const raw = data?.value;
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function updateOnlineTramiteStatus(
+  trackingFolio: string,
+  status: 'RECIBIDO' | 'EN_REVISION' | 'APROBADO' | 'RECHAZADO',
+  adminNotes?: string
+): Promise<{ success: boolean; items?: OnlineTramiteRecord[]; error?: string }> {
+  try {
+    const res = await fetch('/api/tramites/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trackingFolio, status, adminNotes }),
+    });
+    const json = await res.json();
+    return { success: Boolean(json?.success), items: json?.items, error: json?.error };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Error actualizando estado' };
   }
 }
 

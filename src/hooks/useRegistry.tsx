@@ -11,7 +11,7 @@ export interface RegistryContextType {
   isLoadingSupabase: boolean;
   supabaseConnected: boolean;
   supabaseTotalCount: number;
-  addDogsFromExcel: (newDogs: DogRecord[]) => Promise<{ count: number; supabaseSaved: number }>;
+  addDogsFromExcel: (newDogs: DogRecord[]) => Promise<{ count: number; supabaseSaved: number; errorMessage?: string }>;
   addBreedersFromExcel: (newBreeders: any[]) => { count: number };
   updateDogRecord: (regNumber: string, patch: Partial<DogRecord>) => Promise<{ success: boolean; error?: string }>;
   deleteDogRecord: (regNumber: string) => Promise<{ success: boolean; error?: string }>;
@@ -48,6 +48,54 @@ function hasRealMicrochip(chip?: string | null): boolean {
   return c.replace(/\D/g, '').length >= 6;
 }
 
+function toStrictIsoDate(val?: string | null): string | null {
+  if (!val) return null;
+  const trimmed = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const isoPrefix = trimmed.match(/^(\d{4}-\d{2}-\d{2})T/);
+  if (isoPrefix) return isoPrefix[1];
+  return null;
+}
+
+interface PerroMetadataJson {
+  variety?: string;
+  breeder?: string;
+  country?: string;
+  sireReg?: string;
+  damReg?: string;
+  points?: number;
+  titles?: string[];
+  dobRaw?: string;
+  extraFields?: Record<string, string>;
+}
+
+function parsePerroMetadata(raw?: string | null): PerroMetadataJson {
+  if (!raw || typeof raw !== 'string') return {};
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('{')) return {};
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function serializePerroMetadata(d: Partial<DogRecord>): string {
+  const payload: PerroMetadataJson = {
+    variety: d.variety && d.variety !== 'Standard' ? d.variety : undefined,
+    breeder: d.breeder || undefined,
+    country: d.country || undefined,
+    sireReg: d.sireReg && d.sireReg !== '—' ? d.sireReg : undefined,
+    damReg: d.damReg && d.damReg !== '—' ? d.damReg : undefined,
+    points: typeof d.points === 'number' && Number.isFinite(d.points) ? d.points : undefined,
+    titles: Array.isArray(d.titles) && d.titles.length > 0 ? d.titles : undefined,
+    dobRaw: d.dob && !toStrictIsoDate(d.dob) && d.dob !== 'SIN FECHA' ? d.dob : undefined,
+    extraFields: d.extraFields && Object.keys(d.extraFields).length > 0 ? d.extraFields : undefined,
+  };
+  return JSON.stringify(payload);
+}
+
 function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
   const score = (d: DogRecord) => {
     let s = 0;
@@ -55,6 +103,7 @@ function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
     if (!isPlaceholderAncestor(d.sire)) s += 4;
     if (!isPlaceholderAncestor(d.dam)) s += 4;
     if (d.owner && d.owner !== 'Criadero Oficial INBR') s += 2;
+    if (d.dob && d.dob !== 'SIN FECHA') s += 2;
     if (d.genogram?.sire?.name || d.genogram?.dam?.name) s += 5;
     if (d.regNumber && !d.regNumber.includes('*')) s += 1;
     return s;
@@ -63,13 +112,19 @@ function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
   return {
     ...primary,
     microchip: hasRealMicrochip(primary.microchip) ? primary.microchip : secondary.microchip,
+    dob: primary.dob && primary.dob !== 'SIN FECHA' ? primary.dob : secondary.dob,
+    variety: primary.variety && primary.variety !== 'Standard' ? primary.variety : secondary.variety,
     sire: !isPlaceholderAncestor(primary.sire) ? primary.sire : secondary.sire,
-    sireReg: !isPlaceholderAncestor(primary.sireReg) ? primary.sireReg : secondary.sireReg,
+    sireReg: !isPlaceholderAncestor(primary.sireReg) && primary.sireReg !== '—' ? primary.sireReg : secondary.sireReg,
     dam: !isPlaceholderAncestor(primary.dam) ? primary.dam : secondary.dam,
-    damReg: !isPlaceholderAncestor(primary.damReg) ? primary.damReg : secondary.damReg,
+    damReg: !isPlaceholderAncestor(primary.damReg) && primary.damReg !== '—' ? primary.damReg : secondary.damReg,
     owner: primary.owner && primary.owner !== 'Criadero Oficial INBR' ? primary.owner : secondary.owner,
     breeder: primary.breeder && primary.breeder !== 'Criadero Oficial INBR' ? primary.breeder : secondary.breeder,
-    color: primary.color && primary.color !== 'Estándar Oficial' ? primary.color : secondary.color,
+    country: primary.country || secondary.country,
+    color: primary.color && primary.color !== 'Estándar Oficial' && primary.color !== 'SIN ESPECIFICAR' ? primary.color : secondary.color,
+    points: primary.points > 0 ? primary.points : secondary.points,
+    titles: primary.titles && primary.titles.length > 0 ? primary.titles : secondary.titles,
+    extraFields: primary.extraFields || secondary.extraFields,
     genogram: primary.genogram || secondary.genogram,
   };
 }
@@ -83,6 +138,8 @@ export function mapSupabaseToDogRecord(p: SupabasePerro): DogRecord {
   const photo = storedPhoto && !isLegacyStockUrl(storedPhoto)
     ? storedPhoto
     : getBreedImageByIdOrName(resolvedBreed, regTrimmed);
+
+  const meta = parsePerroMetadata(p.paquete_vendido);
 
   const rawSire = (p.id_padre || '').replace(/\s+/g, ' ').trim();
   const rawDam = (p.id_madre || '').replace(/\s+/g, ' ').trim();
@@ -134,8 +191,8 @@ export function mapSupabaseToDogRecord(p: SupabasePerro): DogRecord {
     }
     return '—';
   };
-  const cleanSireReg = extractParentReg(sireName);
-  const cleanDamReg = extractParentReg(damName);
+  const cleanSireReg = meta.sireReg || extractParentReg(sireName);
+  const cleanDamReg = meta.damReg || extractParentReg(damName);
 
   const cleanChip = hasRealMicrochip(p.chip)
     ? p.chip!.trim()
@@ -143,26 +200,35 @@ export function mapSupabaseToDogRecord(p: SupabasePerro): DogRecord {
       ? p.chip.trim()
       : 'SIN MICROCHIP';
 
+  const resolvedDob = p.fecha_nac || meta.dobRaw || 'SIN FECHA';
+  const resolvedTitles =
+    Array.isArray(meta.titles) && meta.titles.length > 0
+      ? meta.titles
+      : isCamada
+      ? ['REGISTRO DE CAMADA']
+      : ['REGISTRO OFICIAL'];
+
   return {
     regNumber: regTrimmed,
     microchip: cleanChip,
     name: resolvedName,
     breed: resolvedBreed,
-    variety: isCamada ? 'Camada Registrada' : 'Standard',
+    variety: meta.variety || (isCamada ? 'Camada Registrada' : 'Standard'),
     gender: isFemale ? 'Hembra' : 'Macho',
-    dob: p.fecha_nac || (isCamada ? '2024-01-01' : '2023-01-01'),
+    dob: resolvedDob,
     color: p.color && p.color.toUpperCase() !== 'XXX' ? p.color : 'Estándar Oficial',
     owner: resolvedOwner,
-    breeder: resolvedOwner || 'Criadero Registrado INBR',
-    country: 'México',
+    breeder: meta.breeder || resolvedOwner || 'Criadero Registrado INBR',
+    country: meta.country || 'México',
     sire: sireName,
     sireReg: cleanSireReg,
     dam: damName,
     damReg: cleanDamReg,
-    points: 250,
-    titles: isCamada ? ['REGISTRO DE CAMADA'] : ['REGISTRO NOTARIADO'],
+    points: typeof meta.points === 'number' ? meta.points : 0,
+    titles: resolvedTitles,
     imageUrl: photo,
-    status: (p.estado === 'APROBADO' ? 'ACTIVE_VALIDATED' : 'ACTIVE_VALIDATED') as any,
+    status: 'ACTIVE_VALIDATED' as any,
+    extraFields: meta.extraFields,
   };
 }
 
@@ -356,23 +422,27 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [breeders]);
 
   const addDogsFromExcel = async (newDogs: DogRecord[]) => {
-    const map = new Map<string, DogRecord>();
-    dogs.forEach((d) => map.set(normalizePedigreeAlnum(d.regNumber) || d.regNumber.toUpperCase().trim(), d));
-    
     let addedCount = 0;
-    newDogs.forEach((d) => {
-      if (d.regNumber) {
+    const incomingCleaned = newDogs.filter((d) => d && d.regNumber);
+    addedCount = incomingCleaned.length;
+
+    setDogs((prevDogs) => {
+      const map = new Map<string, DogRecord>();
+      prevDogs.forEach((d) => {
+        if (d?.regNumber) {
+          map.set(normalizePedigreeAlnum(d.regNumber) || d.regNumber.toUpperCase().trim(), d);
+        }
+      });
+      incomingCleaned.forEach((d) => {
         const key = normalizePedigreeAlnum(d.regNumber) || d.regNumber.toUpperCase().trim();
-        map.set(key, d);
-        addedCount++;
-      }
+        const existing = map.get(key);
+        map.set(key, existing ? mergeDogRecords(existing, d) : d);
+      });
+      return Array.from(map.values());
     });
 
-    const merged = Array.from(map.values());
-    setDogs(merged);
-
     // Clean up temporary INBR-EXCEL-* ghost records when a real folio with matching microchip is uploaded
-    const realChipFolioPairs = newDogs
+    const realChipFolioPairs = incomingCleaned
       .filter(
         (d) =>
           d.regNumber &&
@@ -406,44 +476,110 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     }
 
-    const recordsToInsert = newDogs.map((d) => {
-      const cleanReg = d.regNumber.replace(/\*/g, '').trim().toUpperCase();
-      return {
+    const dedupedRecordsMap = new Map<string, any>();
+    incomingCleaned.forEach((d) => {
+      const cleanReg = (d.regNumber || '').replace(/\*/g, '').trim().toUpperCase();
+      if (!cleanReg) return;
+      const incoming = {
         numero_registro: cleanReg,
-        nombre: d.name.trim().toUpperCase(),
+        nombre: (d.name || `EJEMPLAR ${cleanReg}`).trim().toUpperCase(),
         raza: resolveOfficialBreed(cleanReg, d.breed),
         sexo: d.gender === 'Hembra' ? 'HEMBRA' : 'MACHO',
-      color: d.color || '',
-      chip: d.microchip ? d.microchip.trim() : null,
-      id_padre: d.sire || null,
-      id_madre: d.dam || null,
-      propietario_nombre: d.owner || null,
-      estado: 'APROBADO',
-      tipo_registro: 'EXCEL_IMPORT',
+        color: d.color || '',
+        fecha_nac: toStrictIsoDate(d.dob),
+        chip: d.microchip ? d.microchip.trim() : null,
+        id_padre: d.sire || null,
+        id_madre: d.dam || null,
+        propietario_nombre: d.owner || null,
+        estado: 'APROBADO',
+        tipo_registro: 'EXCEL_IMPORT',
+        paquete_vendido: serializePerroMetadata(d),
       };
+      const existing = dedupedRecordsMap.get(cleanReg);
+      if (!existing) {
+        dedupedRecordsMap.set(cleanReg, incoming);
+      } else {
+        dedupedRecordsMap.set(cleanReg, {
+          ...existing,
+          nombre: existing.nombre && !existing.nombre.startsWith('EJEMPLAR ') ? existing.nombre : incoming.nombre,
+          raza: existing.raza && existing.raza !== 'SIN ESPECIFICAR' ? existing.raza : incoming.raza,
+          fecha_nac: existing.fecha_nac || incoming.fecha_nac,
+          chip: existing.chip || incoming.chip,
+          color: existing.color && existing.color !== 'SIN ESPECIFICAR' ? existing.color : incoming.color,
+          id_padre: existing.id_padre && existing.id_padre !== 'SIN REGISTRO' ? existing.id_padre : incoming.id_padre,
+          id_madre: existing.id_madre && existing.id_madre !== 'SIN REGISTRO' ? existing.id_madre : incoming.id_madre,
+          propietario_nombre:
+            existing.propietario_nombre && existing.propietario_nombre !== 'Criadero Oficial INBR'
+              ? existing.propietario_nombre
+              : incoming.propietario_nombre,
+          paquete_vendido: incoming.paquete_vendido || existing.paquete_vendido,
+        });
+      }
     });
 
+    const recordsToInsert = Array.from(dedupedRecordsMap.values());
+
     let supabaseSaved = 0;
-    const batchSize = 100;
+    let firstSupabaseError: string | undefined;
+
+    // 1. Primary path: server-side service_role upsert (/api/registry/batch-upsert)
+    let usedServerRoute = false;
     try {
-      for (let i = 0; i < recordsToInsert.length; i += batchSize) {
-        const batch = recordsToInsert.slice(i, i + batchSize);
-        const { error } = await supabase
-          .from('perros')
-          .upsert(batch, { onConflict: 'numero_registro' });
-        if (error) {
-          console.warn('Supabase batch upsert warning:', error);
-        } else {
-          supabaseSaved += batch.length;
+      const serverRes = await fetch('/api/registry/batch-upsert', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ records: recordsToInsert }),
+      });
+      if (serverRes.ok) {
+        const sJson = await serverRes.json();
+        if (typeof sJson?.savedCount === 'number' && sJson.savedCount > 0) {
+          usedServerRoute = true;
+          supabaseSaved = sJson.savedCount;
+          if (sJson.errorMessage) firstSupabaseError = sJson.errorMessage;
+          if (typeof sJson.totalInDb === 'number') setSupabaseTotalCount(sJson.totalInDb);
         }
       }
-      setSupabaseConnected(true);
-      await refreshFromSupabase();
-    } catch (err) {
-      console.warn('Network error saving to Supabase:', err);
+    } catch (serverErr) {
+      console.warn('Server batch-upsert fallback to direct Supabase:', serverErr);
     }
 
-    return { count: addedCount, supabaseSaved };
+    // 2. Direct Supabase fallback if server route is unavailable
+    if (!usedServerRoute) {
+      const batchSize = 100;
+      try {
+        for (let i = 0; i < recordsToInsert.length; i += batchSize) {
+          const batch = recordsToInsert.slice(i, i + batchSize);
+          const { error } = await supabase
+            .from('perros')
+            .upsert(batch, { onConflict: 'numero_registro' });
+          if (error) {
+            console.warn('Supabase batch upsert warning:', error);
+            if (!firstSupabaseError) firstSupabaseError = error.message;
+            for (const singleRow of batch) {
+              const { error: singleErr } = await supabase
+                .from('perros')
+                .upsert([singleRow], { onConflict: 'numero_registro' });
+              if (!singleErr) {
+                supabaseSaved += 1;
+              } else if (!firstSupabaseError) {
+                firstSupabaseError = singleErr.message;
+              }
+            }
+          } else {
+            supabaseSaved += batch.length;
+          }
+        }
+      } catch (err: any) {
+        console.warn('Network error saving to Supabase:', err);
+        firstSupabaseError = err?.message || 'Error de red al guardar en Supabase';
+      }
+    }
+
+    setSupabaseConnected(true);
+    await refreshFromSupabase();
+
+    return { count: addedCount, supabaseSaved, errorMessage: firstSupabaseError };
   };
 
   const addBreedersFromExcel = (newBreeders: any[]) => {
@@ -462,6 +598,11 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       ? patch.regNumber.replace(/\*/g, '').trim().toUpperCase()
       : targetReg;
 
+    const currentDog = dogs.find(
+      (d) => normalizePedigreeAlnum(d.regNumber) === targetAlnum || d.regNumber.trim().toUpperCase() === targetReg
+    );
+    const mergedDog: Partial<DogRecord> = { ...(currentDog || {}), ...patch, regNumber: nextReg };
+
     try {
       const dbPatch: Record<string, any> = {};
       if (nextReg && nextReg !== targetReg) dbPatch.numero_registro = nextReg;
@@ -473,8 +614,20 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (patch.owner !== undefined) dbPatch.propietario_nombre = patch.owner.trim() || null;
       if (patch.sire !== undefined) dbPatch.id_padre = patch.sire.trim() || null;
       if (patch.dam !== undefined) dbPatch.id_madre = patch.dam.trim() || null;
-      if (patch.dob !== undefined) dbPatch.fecha_nac = patch.dob.trim() || null;
+      if (patch.dob !== undefined) dbPatch.fecha_nac = toStrictIsoDate(patch.dob);
       if (patch.imageUrl !== undefined && patch.imageUrl) dbPatch.fotos = [patch.imageUrl];
+      if (
+        patch.variety !== undefined ||
+        patch.breeder !== undefined ||
+        patch.country !== undefined ||
+        patch.sireReg !== undefined ||
+        patch.damReg !== undefined ||
+        patch.points !== undefined ||
+        patch.titles !== undefined ||
+        patch.dob !== undefined
+      ) {
+        dbPatch.paquete_vendido = serializePerroMetadata(mergedDog);
+      }
 
       const { error } = await supabase
         .from('perros')

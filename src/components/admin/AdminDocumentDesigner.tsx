@@ -1436,7 +1436,7 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                     <div className="text-[8.5px] font-mono font-bold text-[#8C6B1F] uppercase tracking-wider mb-1 flex items-center justify-between">
                       <span className="flex items-center gap-1">
                         <Dna className="w-3.5 h-3.5 text-[#8C6B1F]" />
-                        <span>✦ Linaje Directo Notariado / Direct Lineage (Gen 1)</span>
+                        <span>✦ Linaje Directo Certificado / Direct Lineage (Gen 1)</span>
                       </span>
                       <span className="text-neutral-500">Trazabilidad Oficial INBR</span>
                     </div>
@@ -1518,9 +1518,9 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                     </div>
                   ))}
 
-                  {/* PIE DE PÁGINA NOTARIAL: QR Y SELLO DORADO */}
+                  {/* PIE DE PÁGINA OFICIAL: QR Y SELLO DORADO */}
                   <div className="pt-2 border-t-2 border-[#D4AF37]/50 flex items-center justify-between text-neutral-800 gap-2">
-                    {/* CÓDIGO QR NOTARIAL */}
+                    {/* CÓDIGO QR OFICIAL */}
                     <div className="flex items-center gap-2">
                       {renderInteractiveElement(
                         'qrOffset',
@@ -1542,15 +1542,15 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                       )}
                     </div>
 
-                    {/* SELLO NOTARIAL DORADO */}
+                    {/* SELLO OFICIAL DORADO */}
                     <div>
                       {renderInteractiveElement(
                         'sealOffset',
-                        'Sello Notarial',
+                        'Sello Oficial',
                         <div className="p-1 rounded-full border-2 border-[#D4AF37] bg-gradient-to-tr from-[#8C6B1F] via-[#FFE885] to-[#D4AF37] text-black shadow-sm flex items-center gap-1.5 px-3">
                           <ShieldCheck className="w-4 h-4 text-black shrink-0" />
                           <div className="text-left font-mono leading-none">
-                            <span className="text-[7.5px] font-black uppercase tracking-wider block">VALIDEZ NOTARIAL 2026</span>
+                            <span className="text-[7.5px] font-black uppercase tracking-wider block">VALIDEZ OFICIAL 2026</span>
                             <span className="text-[6.5px] font-bold text-neutral-900 block mt-0.5">INBR GLOBAL CERTIFIED</span>
                           </div>
                         </div>
@@ -1604,7 +1604,7 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                       className="text-[9px] sm:text-[10px] font-bold text-[#8C6B1F] tracking-[0.2em] uppercase block mt-1.5"
                       style={{ fontFamily: "'Montserrat', sans-serif" }}
                     >
-                      Certificado Oficial de Registro Canino & Orígenes Notariados
+                      Certificado Oficial de Registro Canino & Orígenes Certificados
                     </span>
                   </div>
                 </div>
@@ -1640,7 +1640,7 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                           CHIP: {valOrXXX(activeDog.microchip)}
                         </span>
                         <span className="px-2.5 py-0.5 rounded border border-emerald-600 bg-emerald-50 text-emerald-800 font-mono text-[10px] font-bold uppercase">
-                          ✓ IDENTIDAD VALIDADA NOTARIAL
+                          ✓ IDENTIDAD VALIDADA OFICIAL
                         </span>
                       </div>
                     </div>
@@ -1745,7 +1745,7 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                         'Propietario',
                         <div className="p-0.5">
                           <span className="text-[9px] uppercase font-bold text-[#8C6B1F] block" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-                            Propietario Notariado:
+                            Propietario Registrado:
                           </span>
                           <strong 
                             className="font-mono font-bold text-neutral-900 leading-none block text-xs sm:text-sm uppercase truncate"
@@ -1795,7 +1795,7 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                   <div className="text-[9px] font-mono font-bold text-[#8C6B1F] uppercase tracking-wider mb-2 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
                       <Dna className="w-3.5 h-3.5 text-[#8C6B1F]" />
-                      <span>✦ Linaje Directo Notariado (1ra Generación)</span>
+                      <span>✦ Linaje Directo Certificado (1ra Generación)</span>
                     </span>
                     <span className="text-neutral-500">Trazabilidad Oficial INBR</span>
                   </div>
@@ -1876,9 +1876,9 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                   </div>
                 ))}
 
-                {/* PIE DE PÁGINA NOTARIAL (FIRMA, SELLO DORADO, QR) */}
+                {/* PIE DE PÁGINA OFICIAL (FIRMA, SELLO DORADO, QR) */}
                 <div className="mt-auto pt-4 border-t-2 border-[#D4AF37]/50 flex flex-wrap items-center justify-between text-neutral-800 gap-3 relative z-20 shrink-0">
-                  {/* FIRMA NOTARIAL AUTÓGRAFA */}
+                  {/* FIRMA OFICIAL AUTÓGRAFA */}
                   <div className="text-left">
                     {renderInteractiveElement(
                       'dateOffset',
@@ -1891,7 +1891,7 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                           Jonathan García
                         </div>
                         <span className="text-[8px] font-mono text-neutral-600 font-bold uppercase tracking-wider block mt-1">
-                          Presidente / CEO Fundador Notario INBR
+                          Presidente / CEO Fundador INBR
                         </span>
                         <strong 
                           className="text-[9px] font-mono text-[#8C6B1F] block mt-0.5"
@@ -1903,22 +1903,22 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                     )}
                   </div>
 
-                  {/* SELLO NOTARIAL DORADO */}
+                  {/* SELLO OFICIAL DORADO */}
                   <div className="text-center">
                     {renderInteractiveElement(
                       'sealOffset',
-                      'Sello Notarial',
+                      'Sello Oficial',
                       <div className="p-1.5 rounded-full border-2 border-[#D4AF37] bg-gradient-to-tr from-[#8C6B1F] via-[#FFE885] to-[#D4AF37] text-black shadow-md flex items-center gap-1.5 px-3">
                         <ShieldCheck className="w-5 h-5 text-black shrink-0" />
                         <div className="text-left font-mono leading-none">
-                          <span className="text-[8px] font-black uppercase tracking-wider block">VALIDEZ NOTARIAL 2026</span>
+                          <span className="text-[8px] font-black uppercase tracking-wider block">VALIDEZ OFICIAL 2026</span>
                           <span className="text-[7px] font-bold text-neutral-900 block mt-0.5">INBR GLOBAL CERTIFIED</span>
                         </div>
                       </div>
                     )}
                   </div>
 
-                  {/* QR CODE NOTARIAL */}
+                  {/* QR CODE OFICIAL */}
                   <div className="flex items-center gap-2">
                     {renderInteractiveElement(
                       'qrOffset',
@@ -2071,7 +2071,7 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
                   <span className="text-[10px] font-black tracking-wider text-gold-gradient uppercase block leading-none">
                     INTERNATIONAL BREEDS REGISTRY
                   </span>
-                  <span className="text-[8px] font-mono text-neutral-400">CREDENTIAL ID • NOTARIADA (CR80)</span>
+                  <span className="text-[8px] font-mono text-neutral-400">CREDENTIAL ID • OFICIAL (CR80)</span>
                 </div>
               </div>
               <span className="text-[8px] font-mono px-2 py-0.5 rounded bg-[#D4AF37]/20 border border-[#D4AF37]/60 text-[#FFE885] font-bold">

@@ -31,7 +31,8 @@ const REG_PREFIX_BREED_MAP: Array<[RegExp, string]> = [
   [/^(?:BF|FB)(?:\d|[-_\s]+[A-Z0-9])/i, 'Bulldog Francés'],
   [/^BI(?:\d|[-_\s]+[A-Z0-9])/i, 'Bulldog Inglés'],
   [/^PA(?:\d|[-_\s]+[A-Z0-9])/i, 'Pastor Alemán'],
-  [/^(?:PB|BM)(?:\d|[-_\s]+[A-Z0-9])/i, 'Pastor Belga Malinois'],
+  [/^(?:PBM|BM|PB)(?:\d|[-_\s]+[A-Z0-9])/i, 'Pastor Belga Malinois'],
+  [/^(?:POB|PM)(?:\d|[-_\s]+[A-Z0-9])/i, 'Spitz Alemán'],
   [/^CC(?:\d|[-_\s]+[A-Z0-9])/i, 'Cane Corso Italiano'],
   [/^DB(?:\d|[-_\s]+[A-Z0-9])/i, 'Doberman Pinscher'],
   [/^(?:RW|RT)(?:\d|[-_\s]+[A-Z0-9])/i, 'Rottweiler'],
@@ -42,10 +43,8 @@ const REG_PREFIX_BREED_MAP: Array<[RegExp, string]> = [
   [/^XL(?:\d|[-_\s]+[A-Z0-9])/i, 'American Bully XL'],
   [/^CH(?:\d|[-_\s]+[A-Z0-9])/i, 'Chihuahua'],
   [/^PG(?:\d|[-_\s]+[A-Z0-9])/i, 'Pug'],
-  [/^PM(?:\d|[-_\s]+[A-Z0-9])/i, 'Pomerania'],
   [/^BX(?:\d|[-_\s]+[A-Z0-9])/i, 'Boxer'],
   [/^BT(?:\d|[-_\s]+[A-Z0-9])/i, 'Boston Terrier'],
-  [/^DA(?:\d|[-_\s]+[A-Z0-9])/i, 'Dogo Argentino'],
   [/^AK(?:\d|[-_\s]+[A-Z0-9])/i, 'Akita'],
   [/^HK(?:\d|[-_\s]+[A-Z0-9])/i, 'Husky Siberiano'],
 ];
@@ -82,7 +81,9 @@ export function inferBreedFromSheetName(sheetName?: string | null): string | nul
   if (s.includes('frances') || s.includes('french')) return 'Bulldog Francés';
   if (s.includes('ingles') || s.includes('english')) return 'Bulldog Inglés';
   if (s.includes('pastor aleman') || s.includes('german shepherd')) return 'Pastor Alemán';
-  if (s.includes('malinois') || s.includes('pastor belga')) return 'Pastor Belga Malinois';
+  if (s.includes('malinois') || s.includes('mallinois') || s.includes('pastor belga')) return 'Pastor Belga Malinois';
+  if (s.includes('spitz') || s.includes('pomeran')) return 'Spitz Alemán';
+  if (s.includes('dachshund') || s.includes('salchicha')) return 'Dachshund';
   if (s.includes('cane corso')) return 'Cane Corso Italiano';
   if (s.includes('doberman')) return 'Doberman Pinscher';
   if (s.includes('rottweiler')) return 'Rottweiler';
@@ -92,7 +93,11 @@ export function inferBreedFromSheetName(sheetName?: string | null): string | nul
   if (s.includes('american bully') || s === 'bully') return 'American Bully';
   if (s.includes('chihuahua')) return 'Chihuahua';
   if (s.includes('pug')) return 'Pug';
-  if (s.includes('pomeran')) return 'Pomerania';
+  if (s.includes('poodle') || s.includes('caniche')) return 'French Poodle';
+  if (s.includes('schnauzer')) return 'Schnauzer';
+  if (s.includes('shih tzu') || s.includes('shihtzu')) return 'Shih Tzu';
+  if (s.includes('golden')) return 'Golden Retriever';
+  if (s.includes('yorkshire')) return 'Yorkshire Terrier';
   if (s.includes('boxer')) return 'Boxer';
   if (s.includes('dogo argentino')) return 'Dogo Argentino';
   return null;

@@ -114,7 +114,7 @@ export const LitterApplicationPdfModal: React.FC<LitterApplicationPdfModalProps>
                 Acta Oficial de Registro & Aplicación de Camada
               </h3>
               <span className="text-[10px] text-[#FFE885] font-mono">
-                Formato Imprimible y Exportación en PDF para Cachorros Notariados
+                Formato Imprimible y Exportación en PDF para Cachorros Oficiales
               </span>
             </div>
           </div>
@@ -162,7 +162,7 @@ export const LitterApplicationPdfModal: React.FC<LitterApplicationPdfModalProps>
                 International Breeds Registry
               </h1>
               <span className="text-xs font-mono text-[#8C6B1F] tracking-widest font-bold uppercase block mt-1">
-                Acta Notarial de Registro de Camada & Emisión de Certificados
+                Acta Oficial de Registro de Camada & Emisión de Certificados
               </span>
               <span className="text-[10px] text-neutral-500 font-mono block mt-0.5">
                 Folio de Seguimiento Criptográfico: ACTA-CAM-{Date.now().toString().slice(-6)}
@@ -242,7 +242,7 @@ export const LitterApplicationPdfModal: React.FC<LitterApplicationPdfModalProps>
                   <span className="font-serif italic font-bold text-sm">Jonathan García</span>
                 </div>
                 <span className="text-[10px] font-mono text-neutral-600 block mt-1 uppercase font-bold">
-                  Presidente / Notario Oficial INBR
+                  Presidente / CEO Oficial INBR
                 </span>
                 <span className="text-[9px] text-neutral-400 font-mono">Firma & Sello de Validación Legal</span>
               </div>
