@@ -5,7 +5,8 @@ import { useRegistry } from '../context/RegistryContext';
 import { DogRecord } from '../data/registryData';
 import { PedigreeQrBadge } from './PedigreeQrBadge';
 import { InteractivePedigreeTree } from './InteractivePedigreeTree';
-import { 
+import { resolveDogLevel, TIER_THEMES } from '../utils/documentThemes';
+import {
   ShieldCheck, 
   Search, 
   CheckCircle2, 
@@ -177,8 +178,11 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
         {/* ========================================================================= */}
         {/* RESULTADO: SOLO APARECE CUANDO SE HA BUSCADO Y EXISTE EL EJEMPLAR         */}
         {/* ========================================================================= */}
-        {hasSearched && result && (
-          <div className="rounded-3xl bg-[#14120D] border-2 border-[#D4AF37] p-6 sm:p-10 shadow-[0_0_50px_rgba(212,175,55,0.25)] relative overflow-hidden animate-fadeIn">
+        {hasSearched && result && (() => {
+          const tier = resolveDogLevel(result);
+          const theme = TIER_THEMES[tier];
+          return (
+          <div className={`rounded-3xl bg-[#14120D] border-2 ${theme.uiCardRingClass} p-6 sm:p-10 relative overflow-hidden animate-fadeIn`}>
             {/* Watermark */}
             <div className="absolute top-0 right-0 w-80 h-80 opacity-5 pointer-events-none">
               <ShieldCheck className="w-full h-full text-[#D4AF37]" />
@@ -189,6 +193,10 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-950/90 border border-emerald-500/70 text-emerald-300 text-xs font-mono font-bold shadow-[0_0_15px_rgba(16,185,129,0.3)]">
                 <QrCode className="w-4 h-4 text-emerald-400" />
                 <span>MICROCHIP ISO 11784/11785 VALIDADO • VERIFICACIÓN ACTIVA</span>
+              </div>
+              <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full ${theme.uiBadgeClass} text-[11px] font-mono font-bold`}>
+                <Award className="w-3.5 h-3.5" />
+                <span>{theme.label}</span>
               </div>
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1F190E] border border-[#D4AF37]/50 text-[#FFE885] text-[11px] font-mono">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
@@ -207,8 +215,8 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
                     <span className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-widest">
                       EJEMPLAR ACTIVO & VALIDADO
                     </span>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-[#2A2012] border border-[#D4AF37] text-[#FFE885] font-mono font-bold">
-                      INBR OFICIAL
+                    <span className={`text-[10px] px-2 py-0.5 rounded font-mono font-bold ${theme.uiBadgeClass}`}>
+                      {theme.shortLabel} • INBR OFICIAL
                     </span>
                   </div>
                   <h3 className="text-2xl font-black text-white font-serif-luxury tracking-wide">
@@ -219,6 +227,14 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
 
               {/* Action Buttons */}
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onOpenCertificate(result)}
+                  className="flex items-center gap-2 px-5 py-3 rounded-xl text-xs sm:text-sm font-black text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all cursor-pointer shadow-lg"
+                >
+                  <Award className="w-4 h-4 text-black" />
+                  <span>Certificado / Genograma / PVC</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowInteractiveTree(!showInteractiveTree)}
@@ -242,7 +258,7 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
               </div>
 
               <div className="md:col-span-8 space-y-4 text-xs">
-                <div className="grid grid-cols-2 gap-3 pb-3 border-b border-neutral-800">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pb-3 border-b border-neutral-800">
                   <div>
                     <span className="text-neutral-400 block text-[10px] uppercase font-bold">N° de Registro:</span>
                     <strong className="font-mono text-sm text-[#FFE885] font-bold">{result.regNumber}</strong>
@@ -252,12 +268,20 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
                     <strong className="font-mono text-xs text-neutral-200">{result.microchip}</strong>
                   </div>
                   <div>
+                    <span className="text-neutral-400 block text-[10px] uppercase font-bold">DNA / Nivel:</span>
+                    <strong className="font-mono text-xs text-neutral-200">{result.dna || 'XXX'} • {theme.shortLabel}</strong>
+                  </div>
+                  <div>
                     <span className="text-neutral-400 block text-[10px] uppercase font-bold">Raza:</span>
                     <strong className="text-white text-xs">{result.breed}</strong>
                   </div>
                   <div>
                     <span className="text-neutral-400 block text-[10px] uppercase font-bold">Sexo / Color:</span>
                     <strong className="text-white text-xs">{result.gender} • {result.color}</strong>
+                  </div>
+                  <div>
+                    <span className="text-neutral-400 block text-[10px] uppercase font-bold">Fecha Nac.:</span>
+                    <strong className="text-white text-xs font-mono">{result.dob || 'XXX'}</strong>
                   </div>
                 </div>
 
@@ -301,7 +325,8 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* Loading online status */}
         {isSearchingOnline && (

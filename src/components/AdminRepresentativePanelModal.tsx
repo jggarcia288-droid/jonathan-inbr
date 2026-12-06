@@ -8,6 +8,10 @@ import {
   uploadLiveCamadaVideo,
   fetchOnlineTramites,
   updateOnlineTramiteStatus,
+  fetchEmailDispatchStatus,
+  sendTestInbrEmail,
+  resendTramiteEmail,
+  EmailDispatchStatus,
   OnlineTramiteRecord,
   TramiteProcedureType,
   supabase 
@@ -22,8 +26,29 @@ import {
   assignDeterministicDomIds,
   applyTextScaleToDom,
   uploadCmsImage,
-  DEFAULT_CERTIFICATE_OFFSETS
+  DEFAULT_CERTIFICATE_OFFSETS,
+  DocumentTier
 } from '../utils/dynamicContent';
+import {
+  TIER_THEMES,
+  resolveDogLevel,
+  resolveDocumentBackground,
+  resolveBreedOffsets,
+  SASHA_SPECIMEN_PRESET
+} from '../utils/documentThemes';
+import {
+  captureArtboardCanvas,
+  exportCanvasListToPdf
+} from '../utils/highResExport';
+import { ScaledArtboardFrame } from './documents/ScaledArtboardFrame';
+import {
+  FrontCertificateArtboard,
+  BackGenogramArtboard,
+  PvcCredentialArtboard,
+  PermanenteApplicationArtboard,
+  getCertArtboardDims,
+  PVC_ARTBOARD_DIMS
+} from './documents/OfficialDocumentArtboards';
 import { BREED_IMAGES } from '../utils/breedImages';
 import { AdminSidebar, AdminTabKey } from './admin/AdminSidebar';
 import { AdminExecutiveTeamEditor } from './admin/AdminExecutiveTeamEditor';
@@ -43,8 +68,6 @@ import {
   fetchSupabaseActivityLogs,
   ActivityLogItem 
 } from '../utils/activityLogs';
-import { jsPDF } from 'jspdf';
-import html2canvas from 'html2canvas';
 import confetti from 'canvas-confetti';
 import { 
   CreditCard, 
@@ -114,7 +137,10 @@ import {
   Menu,
   MoreVertical,
   Sliders,
-  Inbox
+  Inbox,
+  Mail,
+  Send,
+  FileCheck2
 } from 'lucide-react';
 import { useNotifications } from '../context/NotificationContext';
 
@@ -188,6 +214,8 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     owner: string;
     sire: string;
     dam: string;
+    dna: string;
+    level: 'ORO' | 'PLATA' | 'BRONCE' | '';
   }>({
     regNumber: '',
     name: '',
@@ -198,6 +226,8 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     owner: '',
     sire: '',
     dam: '',
+    dna: '',
+    level: '',
   });
   const [dogActionMessage, setDogActionMessage] = useState<string | null>(null);
   const [isSavingDogEdit, setIsSavingDogEdit] = useState<boolean>(false);
@@ -278,12 +308,20 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   const [isLoadingTramites, setIsLoadingTramites] = useState<boolean>(false);
   const [tramiteFilter, setTramiteFilter] = useState<'ALL' | TramiteProcedureType>('ALL');
   const [updatingTramiteFolio, setUpdatingTramiteFolio] = useState<string | null>(null);
+  const [emailStatus, setEmailStatus] = useState<EmailDispatchStatus | null>(null);
+  const [isTestingEmail, setIsTestingEmail] = useState<boolean>(false);
+  const [emailActionFeedback, setEmailActionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [resendingTramiteFolio, setResendingTramiteFolio] = useState<string | null>(null);
 
   const loadTramites = async () => {
     setIsLoadingTramites(true);
     try {
-      const items = await fetchOnlineTramites();
+      const [items, status] = await Promise.all([
+        fetchOnlineTramites(),
+        fetchEmailDispatchStatus(),
+      ]);
       setTramitesList(items);
+      setEmailStatus(status);
     } finally {
       setIsLoadingTramites(false);
     }
@@ -294,6 +332,51 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
       loadTramites();
     }
   }, [isOpen, activeTab]);
+
+  const handleSendTestEmail = async () => {
+    setIsTestingEmail(true);
+    setEmailActionFeedback(null);
+    try {
+      const res = await sendTestInbrEmail();
+      if (res.success) {
+        setEmailActionFeedback({
+          ok: true,
+          text: `Correo de prueba enviado correctamente a ${res.recipient || 'inbr.oficial@gmail.com'} (vía ${res.provider || 'servidor'}).`,
+        });
+      } else {
+        setEmailActionFeedback({
+          ok: false,
+          text: res.error || 'No se pudo enviar el correo de prueba.',
+        });
+      }
+    } finally {
+      setIsTestingEmail(false);
+    }
+  };
+
+  const handleResendTramiteEmail = async (trackingFolio: string) => {
+    setResendingTramiteFolio(trackingFolio);
+    setEmailActionFeedback(null);
+    try {
+      const res = await resendTramiteEmail(trackingFolio);
+      if (Array.isArray(res.items)) {
+        setTramitesList(res.items);
+      }
+      if (res.success) {
+        setEmailActionFeedback({
+          ok: true,
+          text: `Trámite ${trackingFolio} reenviado a ${res.recipient || 'inbr.oficial@gmail.com'}.`,
+        });
+      } else {
+        setEmailActionFeedback({
+          ok: false,
+          text: `No se pudo reenviar ${trackingFolio}: ${res.error || 'Falta configurar SMTP o Resend en el servidor.'}`,
+        });
+      }
+    } finally {
+      setResendingTramiteFolio(null);
+    }
+  };
 
   const handleChangeTramiteStatus = async (
     trackingFolio: string,
@@ -465,7 +548,11 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   // =========================================================================
   // 2. GENERADOR DE DOCUMENTOS (PDF / JPG) STATE
   // =========================================================================
-  const [generatorSide, setGeneratorSide] = useState<'front' | 'back' | 'pvc' | 'championship'>('front');
+  const [generatorSide, setGeneratorSide] = useState<
+    'front' | 'back' | 'both' | 'pvc' | 'permanente' | 'championship'
+  >('front');
+  const [generatorTierMode, setGeneratorTierMode] = useState<'AUTO' | DocumentTier>('AUTO');
+  const [generatorForce4G, setGeneratorForce4G] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isExportingJpg, setIsExportingJpg] = useState(false);
   const [generatorStatusText, setGeneratorStatusText] = useState('');
@@ -483,48 +570,58 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     setTimeout(() => setCopyFeedback(null), 2000);
   };
 
-  // Export document as JPG via html2canvas
+  // Export document as JPG in 300+ DPI via offscreen unscaled capture
   const handleExportDocumentJpg = async () => {
-    const activeSelectedDog = selectedDog || dogs[0];
+    const activeSelectedDog = selectedDog || dogs[0] || SASHA_SPECIMEN_PRESET;
     if (isExportingJpg || !activeSelectedDog) {
-      alert('Por favor selecciona un ejemplar para generar el documento.');
+      setGeneratorStatusText('Selecciona un ejemplar para generar el documento.');
       return;
     }
     setIsExportingJpg(true);
-    setGeneratorStatusText('Renderizando documento oficial en resolución ultra-nítida (2.5x)...');
+    setGeneratorStatusText('Renderizando documento oficial sin pixelación (300 DPI)...');
 
     try {
-      let targetId = 'admin-printable-front';
-      if (generatorSide === 'back') targetId = 'admin-printable-back';
-      if (generatorSide === 'pvc') targetId = 'admin-printable-pvc';
-      if (generatorSide === 'championship') targetId = 'admin-printable-champ';
-
-      const el = document.getElementById(targetId);
-      if (!el) throw new Error(`Elemento #${targetId} no encontrado en el DOM`);
-
-      const imgs = Array.from(el.querySelectorAll('img'));
-      imgs.forEach((img) => {
-        try { img.crossOrigin = 'anonymous'; } catch {}
-      });
-
-      const canvas = await html2canvas(el, {
-        scale: 2,
-        useCORS: true,
-        allowTaint: false,
-        backgroundColor: generatorSide === 'pvc' || generatorSide === 'championship' ? '#000000' : '#FCFAF5',
-        logging: false,
-      });
-
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
       const cleanReg = activeSelectedDog.regNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
-      const filename = `INBR_Doc_${cleanReg}_${generatorSide.toUpperCase()}.jpg`;
 
-      const link = document.createElement('a');
-      link.href = imgData;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
+      const downloadCanvasJpg = (canvas: HTMLCanvasElement, suffix: string) => {
+        const imgData = canvas.toDataURL('image/jpeg', 0.96);
+        const link = document.createElement('a');
+        link.href = imgData;
+        link.download = `INBR_${cleanReg}_${suffix}.jpg`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+      };
+
+      if (generatorSide === 'both') {
+        const frontC = await captureArtboardCanvas('admin-printable-front', {
+          scale: 2.4,
+          backgroundColor: '#FFFFFF',
+        });
+        downloadCanvasJpg(frontC, 'FRENTE');
+        const backC = await captureArtboardCanvas('admin-printable-back', {
+          scale: 2.4,
+          backgroundColor: '#FFFFFF',
+        });
+        downloadCanvasJpg(backC, 'GENOGRAMA');
+      } else {
+        const targetId =
+          generatorSide === 'back'
+            ? 'admin-printable-back'
+            : generatorSide === 'pvc'
+            ? 'admin-printable-pvc'
+            : generatorSide === 'permanente'
+            ? 'admin-printable-permanente'
+            : generatorSide === 'championship'
+            ? 'admin-printable-champ'
+            : 'admin-printable-front';
+
+        const canvas = await captureArtboardCanvas(targetId, {
+          scale: 2.4,
+          backgroundColor: generatorSide === 'championship' ? '#090805' : '#FFFFFF',
+        });
+        downloadCanvasJpg(canvas, generatorSide.toUpperCase());
+      }
 
       try {
         confetti({
@@ -534,100 +631,83 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
           colors: ['#D4AF37', '#FFE885', '#000000'],
         });
       } catch {}
+      setGeneratorStatusText('✓ Imagen JPG de alta calidad descargada correctamente.');
+      setTimeout(() => setGeneratorStatusText(''), 3000);
     } catch (err) {
       console.error('Error generando documento JPG:', err);
-      alert('Hubo un problema al exportar la imagen JPG. Por favor intenta de nuevo.');
+      setGeneratorStatusText('No se pudo exportar la imagen JPG. Verifica las imágenes cargadas.');
     } finally {
       setIsExportingJpg(false);
-      setGeneratorStatusText('');
     }
   };
 
-  // Export document as PDF via jsPDF & html2canvas
+  // Export document as crisp Print-Ready PDF (supports Doble Cara, PVC CR80, Permanente)
   const handleExportDocumentPdf = async () => {
-    const activeSelectedDog = selectedDog || dogs[0];
+    const activeSelectedDog = selectedDog || dogs[0] || SASHA_SPECIMEN_PRESET;
     if (isExportingPdf || !activeSelectedDog) {
-      alert('Por favor selecciona un ejemplar para compilar el documento PDF.');
+      setGeneratorStatusText('Selecciona un ejemplar para compilar el documento PDF.');
       return;
     }
     setIsExportingPdf(true);
-    setGeneratorStatusText('Compilando documento en alta resolución...');
+    setGeneratorStatusText('Compilando PDF oficial en resolución de imprenta (300 DPI)...');
 
     try {
-      const isVertical = (formData.certificateOrientation || 'vertical') === 'vertical';
-
-      const capture = async (elementId: string) => {
-        const el = document.getElementById(elementId);
-        if (!el) throw new Error(`Elemento #${elementId} no encontrado`);
-        
-        // Ensure all images have crossOrigin = 'anonymous'
-        const imgs = Array.from(el.querySelectorAll('img'));
-        imgs.forEach((img) => {
-          try { img.crossOrigin = 'anonymous'; } catch {}
-        });
-
-        try {
-          return await html2canvas(el, {
-            scale: 2,
-            useCORS: true,
-            allowTaint: false,
-            backgroundColor: '#FFFFFF',
-            logging: false,
-          });
-        } catch (firstErr) {
-          console.warn('First html2canvas capture failed, retrying with safe scale:', firstErr);
-          try {
-            return await html2canvas(el, {
-              scale: 1.5,
-              useCORS: true,
-              allowTaint: false,
-              backgroundColor: '#FFFFFF',
-              logging: false,
-            });
-          } catch (secondErr) {
-            console.warn('Second html2canvas capture failed, retrying with basic canvas:', secondErr);
-            return await html2canvas(el, {
-              scale: 1,
-              useCORS: false,
-              backgroundColor: '#FFFFFF',
-              logging: false,
-            });
-          }
-        }
-      };
-
-      const targetId = generatorSide === 'pvc'
-        ? 'admin-printable-pvc'
-        : generatorSide === 'back'
-        ? 'admin-printable-back'
-        : generatorSide === 'championship'
-        ? 'admin-printable-champ'
-        : 'admin-printable-front';
-
-      const canvas = await capture(targetId);
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
+      const ori = (formData.certificateOrientation || 'horizontal') === 'vertical' ? 'portrait' : 'landscape';
       const cleanReg = activeSelectedDog.regNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
 
-      if (generatorSide === 'pvc') {
-        const pdf = new jsPDF({
-          orientation: 'landscape',
-          unit: 'mm',
-          format: [85.6, 54],
+      if (generatorSide === 'both') {
+        const frontC = await captureArtboardCanvas('admin-printable-front', {
+          scale: 2.4,
+          backgroundColor: '#FFFFFF',
         });
-        pdf.addImage(imgData, 'JPEG', 0, 0, 85.6, 54);
-        pdf.save(`INBR_Credencial_PVC_${cleanReg}.pdf`);
+        const backC = await captureArtboardCanvas('admin-printable-back', {
+          scale: 2.4,
+          backgroundColor: '#FFFFFF',
+        });
+        await exportCanvasListToPdf(
+          [
+            { canvas: frontC, orientation: ori, format: 'letter' },
+            { canvas: backC, orientation: ori, format: 'letter' },
+          ],
+          `INBR_Doble_Cara_${cleanReg}.pdf`
+        );
+      } else if (generatorSide === 'pvc') {
+        const pvcC = await captureArtboardCanvas('admin-printable-pvc', {
+          scale: 2.6,
+          backgroundColor: '#FFFFFF',
+        });
+        await exportCanvasListToPdf(
+          [{ canvas: pvcC, orientation: 'landscape', format: [85.6, 53.98] }],
+          `INBR_Credencial_PVC_${cleanReg}.pdf`
+        );
+      } else if (generatorSide === 'permanente') {
+        const permC = await captureArtboardCanvas('admin-printable-permanente', {
+          scale: 2.4,
+          backgroundColor: '#FFFFFF',
+        });
+        await exportCanvasListToPdf(
+          [{ canvas: permC, orientation: 'portrait', format: 'letter' }],
+          `INBR_Aplicacion_Permanente_${cleanReg}.pdf`
+        );
+      } else if (generatorSide === 'championship') {
+        const champC = await captureArtboardCanvas('admin-printable-champ', {
+          scale: 2.2,
+          backgroundColor: '#090805',
+        });
+        await exportCanvasListToPdf(
+          [{ canvas: champC, orientation: 'landscape', format: 'letter' }],
+          `INBR_Campeonato_${cleanReg}.pdf`
+        );
       } else {
-        const pdf = new jsPDF({
-          orientation: isVertical ? 'portrait' : 'landscape',
-          unit: 'mm',
-          format: 'a4',
-          compress: true,
+        const targetId = generatorSide === 'back' ? 'admin-printable-back' : 'admin-printable-front';
+        const singleC = await captureArtboardCanvas(targetId, {
+          scale: 2.4,
+          backgroundColor: '#FFFFFF',
         });
-        const pdfWidth = isVertical ? 210 : 297;
-        const pdfHeight = isVertical ? 297 : 210;
-        pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight, undefined, 'FAST');
-        const filename = `INBR_Certificado_${cleanReg}_${generatorSide.toUpperCase()}.pdf`;
-        pdf.save(filename);
+        await exportCanvasListToPdf(
+          [{ canvas: singleC, orientation: ori, format: 'letter' }],
+          `INBR_${generatorSide.toUpperCase()}_${cleanReg}.pdf`
+        );
       }
 
       try {
@@ -638,12 +718,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
           colors: ['#D4AF37', '#FFE885', '#FFFFFF'],
         });
       } catch {}
+      setGeneratorStatusText('✓ PDF 300 DPI descargado sin campos encimados.');
+      setTimeout(() => setGeneratorStatusText(''), 3000);
     } catch (err) {
       console.error('Error generando PDF:', err);
-      alert('Hubo un problema al compilar el documento PDF.');
+      setGeneratorStatusText('No se pudo compilar el PDF. Revisa si hay imágenes externas bloqueadas.');
     } finally {
       setIsExportingPdf(false);
-      setGeneratorStatusText('');
     }
   };
 
@@ -1874,6 +1955,10 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     certBackgroundUrl={formData.certificateBackgroundUrl || ''}
                     certBackBackgroundUrl={formData.certBackBackgroundUrl || ''}
                     pvcBackgroundUrl={formData.pvcBackgroundUrl || ''}
+                    litterBackgroundUrl={formData.litterBackgroundUrl || ''}
+                    siteLogoUrl={formData.siteLogoUrl || '/logo-inbr.jpg'}
+                    tierBackgrounds={formData.tierBackgrounds || {}}
+                    breedTemplates={formData.breedTemplates || {}}
                     orientation={formData.certificateOrientation || 'horizontal'}
                     showPhoto={formData.showPhotoOnCert || false}
                     showNotarySeal={formData.showNotarySealOnCert !== false}
@@ -1898,6 +1983,11 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       setFormData(updated);
                       updateContent(updated);
                     }}
+                    onLitterBackgroundChange={(newUrl) => {
+                      const updated = { ...formData, litterBackgroundUrl: newUrl };
+                      setFormData(updated);
+                      updateContent(updated);
+                    }}
                     onOrientationChange={(newOrientation) => {
                       const updated = { ...formData, certificateOrientation: newOrientation };
                       setFormData(updated);
@@ -1915,6 +2005,11 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     }}
                     onCleanBackgroundModeChange={(clean) => {
                       const updated = { ...formData, certCleanBackgroundMode: clean };
+                      setFormData(updated);
+                      updateContent(updated);
+                    }}
+                    onUpdateConfigPatch={(patch) => {
+                      const updated = { ...formData, ...patch };
                       setFormData(updated);
                       updateContent(updated);
                     }}
@@ -2525,7 +2620,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const dossier = `INBR FICHA OFICIAL DE EJEMPLAR\nNombre: ${activeSearchDog.name}\nFolio Oficial: ${activeSearchDog.regNumber}\nMicrochip: ${activeSearchDog.microchip}\nRaza: ${activeSearchDog.breed}\nVariedad: ${activeSearchDog.variety || 'Estándar'}\nSexo: ${activeSearchDog.gender}\nColor: ${activeSearchDog.color}\nFecha de Nacimiento: ${activeSearchDog.dob || 'Certificada'}\nPropietario: ${activeSearchDog.owner}\nCriador: ${activeSearchDog.breeder}\nSire (Padre): ${activeSearchDog.sire} [${activeSearchDog.sireReg || 'OFICIAL'}]\nDam (Madre): ${activeSearchDog.dam} [${activeSearchDog.damReg || 'OFICIAL'}]\nPuntos: ${activeSearchDog.points || 0}`;
+                                  const dossier = `INBR FICHA OFICIAL DE EJEMPLAR\nNombre: ${activeSearchDog.name}\nFolio Oficial: ${activeSearchDog.regNumber}\nMicrochip: ${activeSearchDog.microchip}\nRaza: ${activeSearchDog.breed}\nNivel: ${resolveDogLevel(activeSearchDog)}\nDNA: ${activeSearchDog.dna || 'XXX'}\nVariedad: ${activeSearchDog.variety || 'Estándar'}\nSexo: ${activeSearchDog.gender}\nColor: ${activeSearchDog.color}\nFecha de Nacimiento: ${activeSearchDog.dob || 'Certificada'}\nPropietario: ${activeSearchDog.owner}\nCriador: ${activeSearchDog.breeder}\nSire (Padre): ${activeSearchDog.sire} [${activeSearchDog.sireReg || 'OFICIAL'}]\nDam (Madre): ${activeSearchDog.dam} [${activeSearchDog.damReg || 'OFICIAL'}]\nPuntos: ${activeSearchDog.points || 0}`;
                                   handleCopyText(dossier, 'Ficha oficial completa copiada');
                                 }}
                                 className="flex items-center gap-2 px-4 py-3 rounded-xl bg-neutral-900 border border-neutral-700 hover:border-[#D4AF37] text-neutral-300 hover:text-white font-bold text-xs sm:text-sm transition-all shadow cursor-pointer"
@@ -2554,6 +2649,8 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                           owner: activeSearchDog.owner || '',
                                           sire: activeSearchDog.sire || '',
                                           dam: activeSearchDog.dam || '',
+                                          dna: activeSearchDog.dna || 'XXX',
+                                          level: activeSearchDog.level || resolveDogLevel(activeSearchDog),
                                         });
                                       }
                                     }}
@@ -2681,6 +2778,33 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                       <option value="Hembra">Hembra</option>
                                     </select>
                                   </div>
+                                  <div>
+                                    <label className="text-[10px] text-neutral-400 block mb-1">DNA / ADN:</label>
+                                    <input
+                                      type="text"
+                                      value={editDogDraft.dna}
+                                      onChange={(e) => setEditDogDraft({ ...editDogDraft, dna: e.target.value.toUpperCase() })}
+                                      placeholder="XXX"
+                                      className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white font-mono uppercase"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="text-[10px] text-[#FFE885] font-bold block mb-1">Nivel Certificado (Fondo Automático):</label>
+                                    <select
+                                      value={editDogDraft.level}
+                                      onChange={(e) =>
+                                        setEditDogDraft({
+                                          ...editDogDraft,
+                                          level: (e.target.value as 'ORO' | 'PLATA' | 'BRONCE' | '') || '',
+                                        })
+                                      }
+                                      className="w-full px-3 py-2 rounded-lg bg-black border border-[#D4AF37]/60 text-[#FFE885] font-bold"
+                                    >
+                                      <option value="ORO">ORO (Dorado)</option>
+                                      <option value="PLATA">PLATA (Plateado)</option>
+                                      <option value="BRONCE">BRONCE (Cobrizo)</option>
+                                    </select>
+                                  </div>
                                 </div>
                                 <div className="flex justify-end gap-2 pt-2">
                                   <button
@@ -2689,7 +2813,20 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                     onClick={async () => {
                                       setIsSavingDogEdit(true);
                                       const targetKey = activeSearchDog.storageKey || activeSearchDog.regNumber;
-                                      const res = await updateDogRecord(targetKey, editDogDraft);
+                                      const payload: Partial<DogRecord> = {
+                                        regNumber: editDogDraft.regNumber,
+                                        name: editDogDraft.name,
+                                        microchip: editDogDraft.microchip,
+                                        breed: editDogDraft.breed,
+                                        gender: editDogDraft.gender,
+                                        color: editDogDraft.color,
+                                        owner: editDogDraft.owner,
+                                        sire: editDogDraft.sire,
+                                        dam: editDogDraft.dam,
+                                        dna: editDogDraft.dna || 'XXX',
+                                        level: editDogDraft.level || undefined,
+                                      };
+                                      const res = await updateDogRecord(targetKey, payload);
                                       setIsSavingDogEdit(false);
                                       if (res.success) {
                                         setDogActionMessage(`¡Cambios guardados en Supabase para ${activeSearchDog.regNumber || activeSearchDog.name}!`);
@@ -2759,9 +2896,15 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 </div>
                               </div>
 
-                              <div className="pt-1 flex items-center justify-between text-xs">
+                              <div className="pt-1 flex items-center justify-between text-xs gap-2">
+                                <span className="text-neutral-400">Nivel / DNA:</span>
+                                <span className="px-2 py-0.5 rounded bg-amber-950/70 text-amber-300 border border-amber-600/60 font-bold">
+                                  {resolveDogLevel(activeSearchDog)} • DNA: {activeSearchDog.dna || 'XXX'}
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between text-xs gap-2">
                                 <span className="text-neutral-400">Tabla / Categoría:</span>
-                                <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-700 font-bold">
+                                <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-700 font-bold truncate max-w-[180px]">
                                   {activeSearchDog.sourceTable || activeSearchDog.tableCategory || 'ACTIVO Y VALIDADO'}
                                 </span>
                               </div>
@@ -2975,19 +3118,44 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
               </div>
             )}
 
-            {activeTab === 'generator' && selectedDog && pedigree && (
+            {activeTab === 'generator' && selectedDog && pedigree && (() => {
+              const effectiveGenTier: DocumentTier =
+                generatorTierMode === 'AUTO' ? resolveDogLevel(selectedDog) : generatorTierMode;
+              const genPalette = TIER_THEMES[effectiveGenTier];
+              const genOri: 'vertical' | 'horizontal' =
+                (formData.certificateOrientation || 'horizontal') === 'vertical' ? 'vertical' : 'horizontal';
+              const genDims = getCertArtboardDims(genOri);
+              const permDims = getCertArtboardDims('vertical');
+              const breedOffsets = resolveBreedOffsets(formData, selectedDog.breed);
+              const genFrontBg = resolveDocumentBackground(formData, selectedDog.breed, effectiveGenTier, 'front');
+              const genBackBg = resolveDocumentBackground(formData, selectedDog.breed, effectiveGenTier, 'back');
+              const genPvcBg = resolveDocumentBackground(formData, selectedDog.breed, effectiveGenTier, 'pvc');
+              const genPermBg = resolveDocumentBackground(formData, selectedDog.breed, effectiveGenTier, 'permanente');
+              const siteLogo = formData.siteLogoUrl || '/logo-inbr.jpg';
+
+              return (
               <div className="p-4 sm:p-8 space-y-6 animate-fadeIn">
                 {/* Header & Canine Selector */}
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-[#1C180E] to-[#0F0D07] border-2 border-[#D4AF37] shadow-xl">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <Award className="w-5 h-5 text-[#FFE885]" />
                       <h4 className="text-xl font-black text-white font-serif-luxury tracking-wide">
-                        Generador de Documentos Oficiales en PDF y JPG
+                        Generador Oficial 300 DPI (Certificado, Genograma, PVC y Permanente)
                       </h4>
+                      <span
+                        className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded border"
+                        style={{
+                          background: `linear-gradient(135deg, ${genPalette.accentLight}, ${genPalette.borderInner})`,
+                          color: '#111827',
+                          borderColor: genPalette.borderOuter,
+                        }}
+                      >
+                        NIVEL {effectiveGenTier}
+                      </span>
                     </div>
                     <p className="text-xs text-neutral-300 mt-1">
-                      Diseño oficial con orígenes de 4 generaciones completas, sellos holográficos y validación QR oficial.
+                      Calidad de imprenta sin pixelación ni campos encimados. Fondo automático según nivel (Oro / Plata / Bronce).
                     </p>
                   </div>
 
@@ -2996,541 +3164,320 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     <select
                       value={selectedDog.regNumber}
                       onChange={(e) => {
+                        if (e.target.value === SASHA_SPECIMEN_PRESET.regNumber) {
+                          const fromDb = dogs.find((dog) => dog.regNumber.toUpperCase() === SASHA_SPECIMEN_PRESET.regNumber);
+                          setSelectedDog(fromDb || SASHA_SPECIMEN_PRESET);
+                          return;
+                        }
                         const d = dogs.find((dog) => dog.regNumber === e.target.value);
                         if (d) setSelectedDog(d);
                       }}
-                      className="px-3.5 py-2.5 rounded-xl bg-black border border-[#D4AF37] text-xs text-white max-w-[280px] font-mono focus:outline-none"
+                      className="px-3.5 py-2.5 rounded-xl bg-black border border-[#D4AF37] text-xs text-white max-w-[260px] font-mono focus:outline-none"
                     >
+                      {!dogs.some((d) => d.regNumber.toUpperCase() === SASHA_SPECIMEN_PRESET.regNumber) && (
+                        <option value={SASHA_SPECIMEN_PRESET.regNumber}>
+                          SASHA (B10343 — EJEMPLO OFICIAL)
+                        </option>
+                      )}
                       {dogs.slice(0, 150).map((d) => (
                         <option key={d.regNumber} value={d.regNumber}>
                           {d.name} ({d.regNumber})
                         </option>
                       ))}
-                      {!dogs.slice(0, 150).some((d) => d.regNumber === selectedDog.regNumber) && (
+                      {!dogs.slice(0, 150).some((d) => d.regNumber === selectedDog.regNumber) &&
+                        selectedDog.regNumber.toUpperCase() !== SASHA_SPECIMEN_PRESET.regNumber && (
                         <option key={selectedDog.regNumber} value={selectedDog.regNumber}>
                           {selectedDog.name} ({selectedDog.regNumber})
                         </option>
                       )}
                     </select>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const fromDb = dogs.find((dog) => dog.regNumber.toUpperCase() === SASHA_SPECIMEN_PRESET.regNumber);
+                        setSelectedDog(fromDb || SASHA_SPECIMEN_PRESET);
+                        setGeneratorTierMode('ORO');
+                        setGeneratorStatusText('✓ Ejemplar modelo SASHA (B10343) cargado.');
+                        setTimeout(() => setGeneratorStatusText(''), 2500);
+                      }}
+                      className="px-3 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black text-xs cursor-pointer"
+                    >
+                      Cargar SASHA
+                    </button>
                   </div>
                 </div>
 
-                {/* Sub-tabs: Document View Switcher */}
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#080808] p-2.5 rounded-2xl border border-neutral-800">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={() => setGeneratorSide('front')}
-                      className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                        generatorSide === 'front'
-                          ? 'bg-gold-gradient text-black font-black shadow'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      <FileText className="w-3.5 h-3.5" />
-                      <span>1. Frente Oficial</span>
-                    </button>
-
-                    <button
-                      onClick={() => setGeneratorSide('back')}
-                      className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                        generatorSide === 'back'
-                          ? 'bg-gold-gradient text-black font-black shadow'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      <Award className="w-3.5 h-3.5" />
-                      <span>2. Reverso (Árbol 4 Gen)</span>
-                    </button>
-
-                    <button
-                      onClick={() => setGeneratorSide('pvc')}
-                      className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                        generatorSide === 'pvc'
-                          ? 'bg-gold-gradient text-black font-black shadow'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                    >
-                      <CreditCard className="w-3.5 h-3.5" />
-                      <span>3. Credencial PVC Plastificada</span>
-                    </button>
-
-                    <button
-                      onClick={() => setGeneratorSide('championship')}
-                      className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                        generatorSide === 'championship'
-                          ? 'bg-gold-gradient text-black font-black shadow'
-                          : 'text-neutral-400 hover:text-white'
-                      }`}
-                      title="Certificado Oficial de Campeonato y Reconocimiento Morfológico"
-                    >
-                      <Trophy className="w-3.5 h-3.5" />
-                      <span>4. Certificado de Campeonato (CH / GR CH)</span>
-                    </button>
+                {/* Sub-tabs & Tier Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#080808] p-3 rounded-2xl border border-neutral-800">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'front', label: '1. Frente', icon: FileText },
+                        { id: 'back', label: '2. Reverso Genograma', icon: Award },
+                        { id: 'both', label: '3. Doble Cara PDF', icon: Layers },
+                        { id: 'pvc', label: '4. Credencial PVC', icon: CreditCard },
+                        { id: 'permanente', label: '5. Aplicación Permanente', icon: FileCheck2 },
+                        { id: 'championship', label: '6. Campeonato', icon: Trophy },
+                      ] as const
+                    ).map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setGeneratorSide(item.id)}
+                          className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                            generatorSide === item.id
+                              ? 'bg-gold-gradient text-black font-black shadow'
+                              : 'text-neutral-400 hover:text-white bg-neutral-900/60'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
 
-                  {/* Selector de Orientación Carta/A4 Vertical vs Horizontal */}
-                  {generatorSide !== 'pvc' && (
-                    <div className="flex items-center bg-[#0C0B08] border border-[#D4AF37]/60 rounded-xl p-0.5 shadow">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const updated = { ...formData, certificateOrientation: 'vertical' as const };
-                          setFormData(updated);
-                          updateContent(updated);
-                        }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                          formData.certificateOrientation === 'vertical'
-                            ? 'bg-gold-gradient text-black font-black shadow'
-                            : 'text-neutral-400 hover:text-white'
-                        }`}
-                        title="Formato Vertical Carta / A4"
-                      >
-                        Vertical (Carta / A4)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const updated = { ...formData, certificateOrientation: 'horizontal' as const };
-                          setFormData(updated);
-                          updateContent(updated);
-                        }}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                          formData.certificateOrientation === 'horizontal'
-                            ? 'bg-gold-gradient text-black font-black shadow'
-                            : 'text-neutral-400 hover:text-white'
-                        }`}
-                        title="Formato Horizontal A4"
-                      >
-                        Horizontal (A4)
-                      </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Selector Nivel Fondo */}
+                    <div className="flex items-center bg-[#0C0B08] border border-[#D4AF37]/50 rounded-xl p-0.5">
+                      {(['AUTO', 'ORO', 'PLATA', 'BRONCE'] as const).map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() => setGeneratorTierMode(t)}
+                          className={`px-2.5 py-1.5 rounded-lg text-[10px] font-black transition cursor-pointer ${
+                            generatorTierMode === t
+                              ? 'bg-[#D4AF37] text-black'
+                              : 'text-neutral-400 hover:text-white'
+                          }`}
+                        >
+                          {t}
+                        </button>
+                      ))}
                     </div>
-                  )}
 
-                  {/* Export Buttons */}
-                  <div className="flex items-center gap-2">
+                    {(generatorSide === 'back' || generatorSide === 'both') && (
+                      <button
+                        type="button"
+                        onClick={() => setGeneratorForce4G((p) => !p)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          generatorForce4G
+                            ? 'bg-indigo-600 border-indigo-400 text-white'
+                            : 'bg-neutral-900 border-neutral-700 text-neutral-300'
+                        }`}
+                      >
+                        {generatorForce4G ? '4 Gen Completas' : 'Auto 3G/4G'}
+                      </button>
+                    )}
+
+                    {/* Selector de Orientación Carta/A4 Vertical vs Horizontal */}
+                    {(generatorSide === 'front' || generatorSide === 'back' || generatorSide === 'both') && (
+                      <div className="flex items-center bg-[#0C0B08] border border-[#D4AF37]/60 rounded-xl p-0.5 shadow">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = { ...formData, certificateOrientation: 'vertical' as const };
+                            setFormData(updated);
+                            updateContent(updated);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                            genOri === 'vertical'
+                              ? 'bg-gold-gradient text-black font-black shadow'
+                              : 'text-neutral-400 hover:text-white'
+                          }`}
+                        >
+                          Vertical
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = { ...formData, certificateOrientation: 'horizontal' as const };
+                            setFormData(updated);
+                            updateContent(updated);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg text-[10px] font-mono font-bold transition-all cursor-pointer ${
+                            genOri === 'horizontal'
+                              ? 'bg-gold-gradient text-black font-black shadow'
+                              : 'text-neutral-400 hover:text-white'
+                          }`}
+                        >
+                          Horizontal
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Export Buttons */}
                     <button
+                      type="button"
                       onClick={handleExportDocumentJpg}
                       disabled={isExportingJpg || isExportingPdf}
-                      className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all shadow-lg"
-                      title="Generar y descargar como imagen JPG en alta resolución con html2canvas (oro y negro oficial)"
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 transition-all shadow cursor-pointer disabled:opacity-50"
                     >
                       {isExportingJpg ? (
                         <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Generando JPG...</span>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Generando...</span>
                         </>
                       ) : (
                         <>
-                          <ImageIcon className="w-4 h-4" />
-                          <span>Generar Documento (JPG)</span>
+                          <ImageIcon className="w-3.5 h-3.5" />
+                          <span>JPG 300 DPI</span>
                         </>
                       )}
                     </button>
 
                     <button
+                      type="button"
                       onClick={handleExportDocumentPdf}
                       disabled={isExportingPdf || isExportingJpg}
-                      className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1E190E] border border-[#D4AF37] hover:bg-[#2A2312] transition-all shadow"
-                      title="Descargar documento en PDF A4 horizontal"
+                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1E190E] border border-[#D4AF37] hover:bg-[#2A2312] transition-all shadow cursor-pointer disabled:opacity-50"
                     >
                       {isExportingPdf ? (
                         <>
-                          <Loader2 className="w-4 h-4 animate-spin text-[#FFE885]" />
-                          <span>Compilando PDF...</span>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFE885]" />
+                          <span>Compilando...</span>
                         </>
                       ) : (
                         <>
-                          <FileDown className="w-4 h-4 text-[#FFE885]" />
+                          <FileDown className="w-3.5 h-3.5 text-[#FFE885]" />
                           <span>Descargar PDF</span>
                         </>
                       )}
                     </button>
 
                     <button
+                      type="button"
                       onClick={handlePrintDocument}
-                      className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-bold text-neutral-300 bg-neutral-900 border border-neutral-700 hover:text-white hover:border-[#D4AF37] transition-all"
+                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-neutral-300 bg-neutral-900 border border-neutral-700 hover:text-white hover:border-[#D4AF37] transition-all cursor-pointer"
                     >
-                      <Printer className="w-4 h-4" />
+                      <Printer className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Imprimir</span>
                     </button>
                   </div>
                 </div>
 
                 {generatorStatusText && (
-                  <div className="p-3 rounded-xl bg-[#221A0F] border border-[#D4AF37] text-xs font-mono text-[#FFE885] text-center animate-pulse">
+                  <div className="p-3 rounded-xl bg-[#221A0F] border border-[#D4AF37] text-xs font-mono text-[#FFE885] text-center">
                     {generatorStatusText}
                   </div>
                 )}
 
-                {/* ================================================================= */}
-                {/* VISTA 1: FRENTE OFICIAL INBR (#admin-printable-front)             */}
-                {/* ================================================================= */}
-                {generatorSide === 'front' && (
-                  <div className="flex justify-center p-2 sm:p-4 bg-[#050505] rounded-2xl border border-neutral-800">
-                    <div
-                      id="admin-printable-front"
-                      className={`w-full bg-[#FCFAF5] text-black rounded-2xl relative shadow-2xl border-4 border-[#D4AF37] overflow-hidden transition-all ${
-                        formData.certificateOrientation === 'vertical'
-                          ? 'max-w-[760px] min-h-[1050px] p-6 sm:p-10'
-                          : 'max-w-5xl min-h-[660px] p-8 sm:p-12'
-                      }`}
-                    >
-                      {/* Marca de agua central */}
-                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.09]">
-                        <img src="/logo-inbr.jpg" alt="INBR Watermark" className="w-[460px] h-[460px] object-contain rounded-full" />
+                {/* VISTA 1 / 3: FRENTE OFICIAL INBR (#admin-printable-front) */}
+                {(generatorSide === 'front' || generatorSide === 'both') && (
+                  <div className="p-3 sm:p-5 bg-[#050505] rounded-2xl border border-neutral-800 space-y-2">
+                    {generatorSide === 'both' && (
+                      <div className="text-[11px] font-mono uppercase tracking-widest text-[#FFE885] font-bold">
+                        Cara 1 — Certificado Oficial ({effectiveGenTier})
                       </div>
-
-                      {/* Marco ornamental interior */}
-                      <div className="border-2 border-[#D4AF37]/60 p-6 sm:p-8 rounded-xl relative z-10 flex flex-col justify-between min-h-[590px]">
-                        
-                        {/* Header */}
-                        <div className="text-center pb-5 border-b-2 border-[#D4AF37]/50 relative">
-                          <div className="w-20 h-20 rounded-full border-2 border-[#D4AF37] p-0.5 mx-auto mb-2 shadow-md bg-black overflow-hidden">
-                            <img src="/logo-inbr.jpg" alt="Logo" className="w-full h-full object-cover rounded-full" />
-                          </div>
-                          <h1 
-                            className="text-2xl sm:text-3xl font-serif font-black tracking-widest text-[#1A1A1A] uppercase"
-                            style={{ fontFamily: "'Cinzel', Georgia, serif" }}
-                          >
-                            International Breeds Registry
-                          </h1>
-                          <span className="text-xs font-mono text-[#8C6B1F] tracking-widest font-bold uppercase block mt-0.5">
-                            Certificado Oficial de Registro Canino & Orígenes Certificados
-                          </span>
-                        </div>
-
-                        {/* Canine Details */}
-                        <div className="grid grid-cols-12 gap-6 items-center py-6">
-                          <div className="col-span-12 sm:col-span-4 flex flex-col items-center text-center space-y-3">
-                            <div className="w-36 h-44 rounded-2xl overflow-hidden border-2 border-[#D4AF37] shadow-lg bg-black">
-                              <img src={selectedDog.imageUrl} alt={selectedDog.name} className="w-full h-full object-cover" />
-                            </div>
-                            
-                            <div className="flex flex-col items-center">
-                              <PedigreeQrBadge dog={selectedDog} size="md" label="Verificación Digital" />
-                            </div>
-                          </div>
-
-                          <div className="col-span-12 sm:col-span-8 space-y-3 text-xs sm:text-sm">
-                            <div className="pb-2 border-b border-neutral-300">
-                              <span className="text-[10px] uppercase font-bold text-neutral-500 font-mono">Nombre Registrado:</span>
-                              <h2 className="text-2xl font-black text-[#1A1A1A] font-serif uppercase tracking-wide">
-                                {selectedDog.name || 'XXX'}
-                              </h2>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3 text-neutral-800">
-                              <div>
-                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">N° de Registro:</span>
-                                <strong className="text-[#8C6B1F] font-mono text-sm sm:text-base">{selectedDog.regNumber || 'XXX'}</strong>
-                              </div>
-                              <div>
-                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">Microchip Oficial:</span>
-                                <strong className="font-mono text-xs">{selectedDog.microchip || 'XXX'}</strong>
-                              </div>
-                              <div>
-                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">Raza Reconocida:</span>
-                                <span className="font-bold">{selectedDog.breed || 'XXX'}</span>
-                              </div>
-                              <div>
-                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">Color / Patrón:</span>
-                                <span className="font-medium">{selectedDog.color || 'XXX'}</span>
-                              </div>
-                              <div>
-                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">Sexo:</span>
-                                <span className="font-medium">{selectedDog.gender || 'XXX'}</span>
-                              </div>
-                              <div>
-                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">Fecha de Nacimiento:</span>
-                                <span className="font-mono font-medium">{selectedDog.dob || 'XXX'}</span>
-                              </div>
-                            </div>
-
-                            <div className="pt-2 border-t border-neutral-300 grid grid-cols-2 gap-3 text-neutral-800">
-                              <div>
-                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">Propietario Legal:</span>
-                                <span className="font-bold truncate block">{selectedDog.owner || 'XXX'}</span>
-                              </div>
-                              <div>
-                                <span className="text-[10px] uppercase font-bold text-neutral-500 block">Criador Registrado:</span>
-                                <span className="font-medium truncate block">{selectedDog.breeder || 'XXX'}</span>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Signatures & Seal */}
-                        <div className="pt-4 border-t-2 border-[#D4AF37]/50 flex flex-wrap items-center justify-between text-xs text-neutral-600 gap-4">
-                          <div className="flex items-center gap-3">
-                            <div className="w-12 h-12 rounded-full border border-[#D4AF37] p-1 bg-gradient-to-tr from-[#8C6B1F] via-[#FFE885] to-[#D4AF37] flex items-center justify-center shadow">
-                              <ShieldCheck className="w-7 h-7 text-black" />
-                            </div>
-                            <div>
-                              <span className="text-[9px] font-mono text-[#8C6B1F] font-bold uppercase block">
-                                CERTIFICACIÓN GENÉTICA INTERNACIONAL
-                              </span>
-                              <span className="text-[10px] font-mono text-neutral-500">
-                                Folio Seguro SHA-256 Oficial INBR
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="text-right">
-                            <div className="font-serif italic font-bold text-sm text-[#1A1A1A]">
-                              Jonathan García
-                            </div>
-                            <span className="text-[9px] uppercase tracking-wider text-neutral-500 font-mono block">
-                              Presidente / CEO INBR
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                    )}
+                    <ScaledArtboardFrame width={genDims.width} height={genDims.height}>
+                      <FrontCertificateArtboard
+                        id="admin-printable-front"
+                        dog={selectedDog}
+                        pedigree={pedigree}
+                        tier={effectiveGenTier}
+                        orientation={genOri}
+                        backgroundUrl={genFrontBg}
+                        logoUrl={siteLogo}
+                        showPhoto={Boolean(formData.showPhotoOnCert)}
+                        transparentLayer={false}
+                        offsets={breedOffsets}
+                      />
+                    </ScaledArtboardFrame>
                   </div>
                 )}
 
-                {/* ================================================================= */}
-                {/* VISTA 2: REVERSO CON ÁRBOL DE 4 GENERACIONES (#admin-printable-back) */}
-                {/* ================================================================= */}
-                {generatorSide === 'back' && (
-                  <div className="p-2 sm:p-4 bg-[#050505] rounded-2xl border border-neutral-800 overflow-x-auto">
-                    <div 
-                      id="admin-printable-back"
-                      className="w-full min-w-[1250px] max-w-7xl mx-auto bg-[#FAFAFA] text-black shadow-2xl relative overflow-hidden border border-neutral-300"
-                      style={{ minHeight: '740px' }}
-                    >
-                      {/* Left Gold & Black Column */}
-                      <div 
-                        className="absolute top-0 bottom-0 left-0 w-[240px] bg-[#000000] text-white flex flex-col justify-between p-5 z-10"
-                        style={{ clipPath: 'polygon(0 0, 100% 0, 85% 100%, 0% 100%)' }}
-                      >
-                        <div className="absolute top-0 bottom-0 right-0 w-3 bg-gradient-to-b from-[#FFF1B8] via-[#D4AF37] to-[#8C6B1F]" />
-
-                        <div className="flex flex-col items-center pt-2">
-                          <div className="w-24 h-24 rounded-full border-2 border-[#D4AF37] p-0.5 shadow-[0_0_20px_rgba(212,175,55,0.6)] bg-black overflow-hidden">
-                            <img src="/logo-inbr.jpg" alt="INBR Medallion" className="w-full h-full object-cover rounded-full" />
-                          </div>
-                        </div>
-
-                        <div className="text-center py-6 pr-6">
-                          <h1 className="text-3xl font-black text-[#D4AF37] font-serif-luxury tracking-wider uppercase drop-shadow leading-tight">
-                            {selectedDog.name}
-                          </h1>
-                          <span className="text-[10px] font-mono text-neutral-300 mt-1 block">
-                            REG: {selectedDog.regNumber}
-                          </span>
-                          <span className="text-[9px] text-neutral-400 block">
-                            {selectedDog.breed}
-                          </span>
-                        </div>
-
-                        <div className="flex flex-col items-center pb-2 pr-6">
-                          <PedigreeQrBadge dog={selectedDog} size="lg" label="SCAN ME" />
-                        </div>
+                {/* VISTA 2 / 3: REVERSO GENOGRAMA (#admin-printable-back) */}
+                {(generatorSide === 'back' || generatorSide === 'both') && (
+                  <div className="p-3 sm:p-5 bg-[#050505] rounded-2xl border border-neutral-800 space-y-2">
+                    {generatorSide === 'both' && (
+                      <div className="text-[11px] font-mono uppercase tracking-widest text-[#FFE885] font-bold">
+                        Cara 2 — Genograma Oficial ({generatorForce4G ? '4 Generaciones' : '3–4 Generaciones'})
                       </div>
-
-                      {/* Right Column: 4 Generations Tree */}
-                      <div className="pl-[250px] pr-6 pt-5 pb-4 flex flex-col justify-between min-h-[740px] relative">
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.11] pl-[200px]">
-                          <img src="/logo-inbr.jpg" alt="INBR Watermark" className="w-[500px] h-[500px] object-contain rounded-full" />
-                        </div>
-
-                        <div className="relative z-10 flex items-start justify-between border-b border-neutral-300 pb-2">
-                          <div className="pt-3">
-                            <h2 className="text-2xl font-black text-black tracking-tight flex items-center gap-2">
-                              <span>Genograma Oficial / Genogram</span>
-                              <span className="text-xs px-2.5 py-0.5 rounded bg-black text-[#FFE885] font-mono font-black">
-                                4 GENERACIONES OFICIALES
-                              </span>
-                            </h2>
-                          </div>
-
-                          <div className="text-right">
-                            <div 
-                              className="text-2xl sm:text-3xl font-serif text-black italic tracking-wide"
-                              style={{ fontFamily: "'Cinzel', Georgia, serif" }}
-                            >
-                              International Breeds Registry
-                            </div>
-                            <div className="text-sm font-serif italic text-[#C9A86A] tracking-wider font-semibold">
-                              The new era is here
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* DIAGRAMA DE 4 GENERACIONES */}
-                        <div className="relative z-10 py-3 grid grid-cols-12 gap-3 text-[9.5px] leading-tight font-sans">
-                          {/* GEN 1: Padres */}
-                          <div className="col-span-3 flex flex-col justify-around py-2 border-r border-neutral-300 pr-2 space-y-12">
-                            <div>
-                              <span className="text-[8px] uppercase font-bold text-neutral-500 font-mono block">PADRE (SIRE)</span>
-                              <strong className="text-black font-extrabold text-xs block">{pedigree.sire.name}</strong>
-                              <span className="text-neutral-600 block text-[9.5px]">{pedigree.sire.color}</span>
-                              <span className="text-neutral-400 font-mono text-[8px] block">REG: {pedigree.sire.regNumber}</span>
-                            </div>
-                            <div className="pt-6 border-t border-neutral-300">
-                              <span className="text-[8px] uppercase font-bold text-neutral-500 font-mono block">MADRE (DAM)</span>
-                              <strong className="text-black font-extrabold text-xs block">{pedigree.dam.name}</strong>
-                              <span className="text-neutral-600 block text-[9.5px]">{pedigree.dam.color}</span>
-                              <span className="text-neutral-400 font-mono text-[8px] block">REG: {pedigree.dam.regNumber}</span>
-                            </div>
-                          </div>
-
-                          {/* GEN 2: Abuelos */}
-                          <div className="col-span-3 flex flex-col justify-between py-1 border-r border-neutral-300 pr-2 space-y-3">
-                            <div>
-                              <span className="text-[7.5px] uppercase font-bold text-neutral-400 font-mono block">Abuelo Pat.</span>
-                              <strong className="text-neutral-900 font-bold block text-[10.5px] truncate">{pedigree.sireSire.name}</strong>
-                              <span className="text-neutral-500 text-[8.5px] block">{pedigree.sireSire.color}</span>
-                            </div>
-                            <div>
-                              <span className="text-[7.5px] uppercase font-bold text-neutral-400 font-mono block">Abuela Pat.</span>
-                              <strong className="text-neutral-900 font-bold block text-[10.5px] truncate">{pedigree.sireDam.name}</strong>
-                              <span className="text-neutral-500 text-[8.5px] block">{pedigree.sireDam.color}</span>
-                            </div>
-                            <div className="pt-2 border-t border-neutral-200">
-                              <span className="text-[7.5px] uppercase font-bold text-neutral-400 font-mono block">Abuelo Mat.</span>
-                              <strong className="text-neutral-900 font-bold block text-[10.5px] truncate">{pedigree.damSire.name}</strong>
-                              <span className="text-neutral-500 text-[8.5px] block">{pedigree.damSire.color}</span>
-                            </div>
-                            <div>
-                              <span className="text-[7.5px] uppercase font-bold text-neutral-400 font-mono block">Abuela Mat.</span>
-                              <strong className="text-neutral-900 font-bold block text-[10.5px] truncate">{pedigree.damDam.name}</strong>
-                              <span className="text-neutral-500 text-[8.5px] block">{pedigree.damDam.color}</span>
-                            </div>
-                          </div>
-
-                          {/* GEN 3: Bisabuelos (8) */}
-                          <div className="col-span-3 flex flex-col justify-between py-1 border-r border-neutral-300 pr-2 space-y-1.5 text-[9px]">
-                            {pedigree.g3.map((anc, idx) => (
-                              <div key={idx} className={idx === 4 ? 'pt-1 border-t border-neutral-200' : ''}>
-                                <strong className="text-neutral-900 block font-bold truncate">{anc.name}</strong>
-                                <span className="text-neutral-500 text-[8px] block truncate">{anc.color}</span>
-                              </div>
-                            ))}
-                          </div>
-
-                          {/* GEN 4: Tatarabuelos (16) */}
-                          <div className="col-span-3 flex flex-col justify-between py-0.5 space-y-1 text-[8px]">
-                            {pedigree.g4.map((anc, idx) => (
-                              <div key={idx} className="flex items-center justify-between border-b border-neutral-100 pb-0.5">
-                                <strong className="text-neutral-800 truncate font-mono text-[8px]">{anc.name}</strong>
-                                <span className="text-neutral-400 text-[7px] font-mono shrink-0 ml-1">{anc.color}</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Signatures & Legal */}
-                        <div className="relative z-10 pt-2 border-t border-neutral-300">
-                          <div className="grid grid-cols-2 gap-8 text-center text-[9px] text-neutral-600 mb-2">
-                            <div>
-                              <div className="border-b border-neutral-400 mb-1 h-5 flex items-end justify-center">
-                                <span className="text-[10px] font-bold text-neutral-800">{selectedDog.owner}</span>
-                              </div>
-                              <span className="font-bold uppercase text-[8px] text-neutral-700">
-                                FIRMA DEL PROPIETARIO / OWNER'S SIGNATURE
-                              </span>
-                            </div>
-
-                            <div>
-                              <div className="border-b border-neutral-400 mb-1 h-5 flex items-end justify-center">
-                                <span className="text-[10px] font-script font-bold text-neutral-800">Jonathan García</span>
-                              </div>
-                              <span className="font-bold uppercase text-[8px] text-neutral-700">
-                                PRESIDENTE / CEO INBR • SELLO OFICIAL
-                              </span>
-                            </div>
-                          </div>
-
-                          <p className="text-[7.5px] text-neutral-500 text-justify leading-tight border-t border-neutral-200 pt-1 font-normal">
-                            Certificado emitido bajo la autoridad cinológica global del International Breeds Registry (INBR). La morfología, salud funcional y autenticidad del ejemplar han sido validadas conforme a los estándares oficiales 2026. Todos los derechos reservados.
-                          </p>
-                        </div>
-                      </div>
-                    </div>
+                    )}
+                    <ScaledArtboardFrame width={genDims.width} height={genDims.height}>
+                      <BackGenogramArtboard
+                        id="admin-printable-back"
+                        dog={selectedDog}
+                        pedigree={pedigree}
+                        tier={effectiveGenTier}
+                        orientation={genOri}
+                        backgroundUrl={genBackBg}
+                        logoUrl={siteLogo}
+                        transparentLayer={false}
+                        forceShow4G={generatorForce4G}
+                        offsets={breedOffsets}
+                      />
+                    </ScaledArtboardFrame>
                   </div>
                 )}
 
-                {/* ================================================================= */}
-                {/* VISTA 3: CREDENCIAL PVC PLASTIFICADA (#admin-printable-pvc)       */}
-                {/* ================================================================= */}
+                {/* VISTA 4: CREDENCIAL PVC CON FOTO + QR (#admin-printable-pvc) */}
                 {generatorSide === 'pvc' && (
-                  <div className="flex justify-center p-6 bg-[#050505] rounded-2xl border border-neutral-800">
-                    <div
-                      id="admin-printable-pvc"
-                      className="w-[420px] h-[260px] rounded-2xl p-4 bg-gradient-to-br from-[#1A1813] via-[#0D0D0D] to-[#1F1B12] border-2 border-[#D4AF37] shadow-[0_10px_40px_rgba(0,0,0,0.8),0_0_20px_rgba(212,175,55,0.3)] relative overflow-hidden flex flex-col justify-between text-white"
-                    >
-                      <div className="absolute inset-0 flex items-center justify-center opacity-10 pointer-events-none">
-                        <img src="/logo-inbr.jpg" alt="Watermark" className="w-48 h-48 object-cover rounded-full" />
-                      </div>
-
-                      <div className="flex items-center justify-between pb-2 border-b border-[#D4AF37]/50 relative z-10">
-                        <div className="flex items-center gap-2.5">
-                          <div className="w-9 h-9 rounded-full border border-[#D4AF37] p-0.5 bg-black overflow-hidden">
-                            <img src="/logo-inbr.jpg" alt="Logo" className="w-full h-full object-cover rounded-full" />
-                          </div>
-                          <div>
-                            <span className="text-[11px] font-black tracking-wider text-gold-gradient uppercase block leading-none">
-                              INTERNATIONAL BREEDS REGISTRY
-                            </span>
-                            <span className="text-[8px] font-mono text-neutral-400">CREDENTIAL ID • OFICIAL</span>
-                          </div>
-                        </div>
-                        <span className="text-[8px] font-mono px-2 py-0.5 rounded bg-[#D4AF37]/20 border border-[#D4AF37]/60 text-[#FFE885] font-bold">
-                          ORIGINAL
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-12 gap-3 items-center py-2 relative z-10">
-                        <div className="col-span-4 flex flex-col items-center">
-                          <div className="w-20 h-24 rounded-xl overflow-hidden border-2 border-[#D4AF37] bg-black shadow">
-                            <img src={selectedDog.imageUrl} alt={selectedDog.name} className="w-full h-full object-cover" />
-                          </div>
-                        </div>
-
-                        <div className="col-span-8 space-y-1 text-left">
-                          <h5 className="text-sm font-black text-white font-serif tracking-wide truncate">
-                            {selectedDog.name}
-                          </h5>
-                          <div className="text-[10px] space-y-0.5 text-neutral-300 font-mono">
-                            <div><span className="text-neutral-500">REG:</span> <strong className="text-[#FFE885]">{selectedDog.regNumber}</strong></div>
-                            <div><span className="text-neutral-500">CHIP:</span> <span>{selectedDog.microchip}</span></div>
-                            <div><span className="text-neutral-500">RAZA:</span> <span>{selectedDog.breed}</span></div>
-                            <div><span className="text-neutral-500">COLOR:</span> <span>{selectedDog.color}</span></div>
-                            <div><span className="text-neutral-500">NAC:</span> <span>{selectedDog.dob}</span></div>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between pt-2 border-t border-[#D4AF37]/40 text-[8px] font-mono text-neutral-400 relative z-10">
-                        <span>PROP: {selectedDog.owner}</span>
-                        <span className="text-[#FFE885] font-bold">INBR OFICIAL • 2026</span>
-                      </div>
+                  <div className="p-4 sm:p-6 bg-[#050505] rounded-2xl border border-neutral-800">
+                    <div className="max-w-[760px] mx-auto">
+                      <ScaledArtboardFrame width={PVC_ARTBOARD_DIMS.width} height={PVC_ARTBOARD_DIMS.height}>
+                        <PvcCredentialArtboard
+                          id="admin-printable-pvc"
+                          dog={selectedDog}
+                          tier={effectiveGenTier}
+                          backgroundUrl={genPvcBg}
+                          logoUrl={siteLogo}
+                          transparentLayer={false}
+                          offsets={breedOffsets}
+                        />
+                      </ScaledArtboardFrame>
                     </div>
                   </div>
                 )}
-                {/* ================================================================= */}
-                {/* VISTA 4: CERTIFICADO DE CAMPEONATO (#admin-printable-champ)      */}
-                {/* ================================================================= */}
+
+                {/* VISTA 5: APLICACIÓN PARA EL PERMANENTE (#admin-printable-permanente) */}
+                {generatorSide === 'permanente' && (
+                  <div className="p-3 sm:p-5 bg-[#050505] rounded-2xl border border-neutral-800">
+                    <div className="max-w-[820px] mx-auto">
+                      <ScaledArtboardFrame width={permDims.width} height={permDims.height}>
+                        <PermanenteApplicationArtboard
+                          id="admin-printable-permanente"
+                          dog={selectedDog}
+                          pedigree={pedigree}
+                          tier={effectiveGenTier}
+                          orientation="vertical"
+                          backgroundUrl={genPermBg}
+                          logoUrl={siteLogo}
+                          transparentLayer={false}
+                          offsets={breedOffsets}
+                        />
+                      </ScaledArtboardFrame>
+                    </div>
+                  </div>
+                )}
+
+                {/* VISTA 6: CERTIFICADO DE CAMPEONATO (#admin-printable-champ) */}
                 {generatorSide === 'championship' && (
                   <div className="flex justify-center p-2 sm:p-4 bg-[#050505] rounded-2xl border border-neutral-800">
                     <div
                       id="admin-printable-champ"
-                      className="w-full max-w-5xl bg-[#090805] text-white rounded-2xl p-8 sm:p-12 relative shadow-2xl border-4 border-[#D4AF37] overflow-hidden"
-                      style={{ minHeight: '660px' }}
+                      data-artboard-width={1200}
+                      data-artboard-height={820}
+                      style={{
+                        borderColor: genPalette.borderOuter,
+                      }}
+                      className="w-full max-w-5xl bg-[#090805] text-white rounded-2xl p-8 sm:p-12 relative shadow-2xl border-4 overflow-hidden"
                     >
-                      {/* Marca de agua central */}
                       <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.07]">
-                        <img src="/logo-inbr.jpg" alt="INBR Watermark" className="w-[460px] h-[460px] object-contain rounded-full" />
+                        <img src={siteLogo} alt="INBR Watermark" className="w-[460px] h-[460px] object-contain rounded-full" />
                       </div>
 
-                      {/* Marco ornamental interior */}
-                      <div className="border-2 border-[#D4AF37]/70 p-6 sm:p-8 rounded-xl relative z-10 flex flex-col justify-between min-h-[590px] bg-gradient-to-b from-[#110E09]/90 to-[#0A0906]/95">
-                        {/* Header */}
-                        <div className="text-center pb-4 border-b-2 border-[#D4AF37]/50 relative">
-                          <div className="w-20 h-20 rounded-full border-2 border-[#D4AF37] p-0.5 mx-auto mb-2 shadow-[0_0_25px_rgba(212,175,55,0.4)] bg-black overflow-hidden">
-                            <img src="/logo-inbr.jpg" alt="Logo" className="w-full h-full object-cover rounded-full" />
+                      <div
+                        style={{ borderColor: genPalette.borderInner }}
+                        className="border-2 p-6 sm:p-8 rounded-xl relative z-10 flex flex-col justify-between min-h-[590px] bg-gradient-to-b from-[#110E09]/90 to-[#0A0906]/95"
+                      >
+                        <div style={{ borderColor: genPalette.borderInner }} className="text-center pb-4 border-b-2 relative">
+                          <div style={{ borderColor: genPalette.borderOuter }} className="w-20 h-20 rounded-full border-2 p-0.5 mx-auto mb-2 shadow bg-black overflow-hidden">
+                            <img src={siteLogo} alt="Logo" className="w-full h-full object-cover rounded-full" />
                           </div>
                           <h1
                             className="text-2xl sm:text-3xl font-serif font-black tracking-widest text-[#FFE885] uppercase drop-shadow"
@@ -3539,27 +3486,25 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                             International Breeds Registry
                           </h1>
                           <span className="text-xs font-mono text-[#D4AF37] tracking-widest font-bold uppercase block mt-1">
-                            Título Honorífico & Certificación Oficial de Campeonato
+                            Título Honorífico & Certificación Oficial • Nivel {effectiveGenTier}
                           </span>
                         </div>
 
-                        {/* Title Announcement */}
                         <div className="text-center py-4 space-y-1">
                           <span className="text-[11px] font-mono uppercase tracking-widest text-neutral-400 block">
                             Por cuanto ha cumplido satisfactoriamente las normas morfológicas y acumulado los puntos requeridos en pista oficial, se proclama como:
                           </span>
-                          <h2 className="text-3xl sm:text-4xl font-black font-serif-luxury text-gold-gradient uppercase tracking-widest drop-shadow-[0_2px_20px_rgba(212,175,55,0.6)] py-1">
+                          <h2 className="text-3xl sm:text-4xl font-black font-serif-luxury text-gold-gradient uppercase tracking-widest py-1">
                             GRAND CHAMPION SUPREME (GR CH)
                           </h2>
-                          <span className="inline-block px-3 py-1 rounded-full bg-[#1F1910] border border-[#D4AF37] text-xs font-mono font-bold text-[#FFE885]">
+                          <span style={{ borderColor: genPalette.borderOuter }} className="inline-block px-3 py-1 rounded bg-[#1F1910] border text-xs font-mono font-bold text-[#FFE885]">
                             CATEGORÍA ADULTO • MORFOLOGÍA & ESTRUCTURA ÉLITE
                           </span>
                         </div>
 
-                        {/* Dog info with picture */}
-                        <div className="grid grid-cols-12 gap-6 items-center py-2 px-4 rounded-xl bg-black/50 border border-[#D4AF37]/30">
+                        <div style={{ borderColor: genPalette.borderInner }} className="grid grid-cols-12 gap-6 items-center py-3 px-4 rounded-xl bg-black/50 border">
                           <div className="col-span-12 sm:col-span-3 flex justify-center">
-                            <div className="w-28 h-32 rounded-xl overflow-hidden border-2 border-[#D4AF37] shadow-xl bg-black">
+                            <div style={{ borderColor: genPalette.borderOuter }} className="w-28 h-32 rounded-xl overflow-hidden border-2 shadow-xl bg-black">
                               <img src={selectedDog.imageUrl} alt={selectedDog.name} className="w-full h-full object-cover" />
                             </div>
                           </div>
@@ -3573,20 +3518,27 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               <div><span className="text-neutral-500">Microchip:</span> <span>{selectedDog.microchip}</span></div>
                               <div><span className="text-neutral-500">Raza:</span> <span>{selectedDog.breed}</span></div>
                               <div><span className="text-neutral-500">Color:</span> <span>{selectedDog.color}</span></div>
+                              <div><span className="text-neutral-500">DNA:</span> <span>{selectedDog.dna || 'XXX'}</span></div>
+                              <div><span className="text-neutral-500">Nivel:</span> <strong>{effectiveGenTier}</strong></div>
                               <div className="col-span-2"><span className="text-neutral-500">Propietario:</span> <strong className="text-white">{selectedDog.owner}</strong></div>
                               <div className="col-span-2"><span className="text-neutral-500">Criador:</span> <span>{selectedDog.breeder}</span></div>
                             </div>
                           </div>
 
                           <div className="col-span-12 sm:col-span-3 flex flex-col items-center justify-center">
-                            <PedigreeQrBadge dog={selectedDog} size="md" label="VALIDACIÓN QR INBR" />
+                            <PedigreeQrBadge dog={selectedDog} size="md" label="SCAN ME" />
                           </div>
                         </div>
 
-                        {/* Signatures & Seal */}
-                        <div className="pt-4 border-t-2 border-[#D4AF37]/50 flex flex-wrap items-center justify-between text-xs text-neutral-400 gap-4">
+                        <div style={{ borderColor: genPalette.borderInner }} className="pt-4 border-t-2 flex flex-wrap items-center justify-between text-xs text-neutral-400 gap-4">
                           <div className="flex items-center gap-3">
-                            <div className="w-12 h-12 rounded-full border border-[#D4AF37] p-1 bg-gradient-to-tr from-[#8C6B1F] via-[#FFE885] to-[#D4AF37] flex items-center justify-center shadow">
+                            <div
+                              style={{
+                                background: `linear-gradient(135deg, ${genPalette.accentLight}, ${genPalette.borderInner})`,
+                                borderColor: genPalette.borderOuter,
+                              }}
+                              className="w-12 h-12 rounded-full border p-1 flex items-center justify-center shadow"
+                            >
                               <Trophy className="w-7 h-7 text-black" />
                             </div>
                             <div>
@@ -3594,17 +3546,17 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 COMITÉ CINOLÓGICO DE JUECES
                               </span>
                               <span className="text-[10px] font-mono text-neutral-400">
-                                Certificación Oficial 2026 • Registro Oficial
+                                Certificación Oficial INBR • Registro Oficial
                               </span>
                             </div>
                           </div>
 
                           <div className="text-right">
                             <div className="font-serif italic font-bold text-sm text-[#FFE885]">
-                              Jonathan García
+                              Jonathan Garcia
                             </div>
                             <span className="text-[9px] uppercase tracking-wider text-neutral-400 font-mono block">
-                              Presidente / CEO INBR
+                              Presidente INBR
                             </span>
                           </div>
                         </div>
@@ -3613,7 +3565,8 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   </div>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             {/* ========================================================================= */}
             {/* TAB 3: MÓDULO DE SUBIDA DE VIDEO PARA CAMADAS                              */}
@@ -6010,6 +5963,55 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   </button>
                 </div>
 
+                {/* Estado del Envío Automático a inbr.oficial@gmail.com */}
+                <div
+                  className={`p-4 sm:p-5 rounded-2xl border space-y-3 ${
+                    emailStatus?.configured
+                      ? 'bg-emerald-950/30 border-emerald-500/50'
+                      : 'bg-amber-950/35 border-amber-500/60'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 text-xs font-bold uppercase">
+                        <Mail className={`w-4 h-4 ${emailStatus?.configured ? 'text-emerald-400' : 'text-amber-400'}`} />
+                        <span className={emailStatus?.configured ? 'text-emerald-300' : 'text-amber-300'}>
+                          {emailStatus?.configured
+                            ? `Correo Automático Activo (${emailStatus.provider.toUpperCase()}) → inbr.oficial@gmail.com`
+                            : 'Envío Automático a inbr.oficial@gmail.com Pendiente de Credenciales'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-neutral-300 leading-relaxed">
+                        {emailStatus?.configured
+                          ? `Cada trámite y formulario enviado se remite automáticamente a ${(emailStatus.recipients || ['inbr.oficial@gmail.com']).join(', ')}.`
+                          : 'Todos los trámites se están guardando aquí en Supabase, pero para que también lleguen en automático a inbr.oficial@gmail.com debes agregar SMTP_USER + SMTP_PASS (Contraseña de aplicación de Gmail) o RESEND_API_KEY en las variables de entorno del servidor (Railway / Secrets).'}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleSendTestEmail}
+                      disabled={isTestingEmail}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-black/80 border border-[#D4AF37]/70 text-xs font-bold text-[#FFE885] hover:bg-[#1E190E] transition-all shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      {isTestingEmail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5 text-[#D4AF37]" />}
+                      <span>{isTestingEmail ? 'Probando...' : 'Probar Correo'}</span>
+                    </button>
+                  </div>
+
+                  {emailActionFeedback && (
+                    <div
+                      className={`p-2.5 rounded-xl text-xs border ${
+                        emailActionFeedback.ok
+                          ? 'bg-emerald-950/70 border-emerald-500/60 text-emerald-200'
+                          : 'bg-rose-950/70 border-rose-500/60 text-rose-200'
+                      }`}
+                    >
+                      {emailActionFeedback.text}
+                    </div>
+                  )}
+                </div>
+
                 {/* Filtros por tipo de trámite */}
                 <div className="flex flex-wrap items-center gap-2">
                   {[
@@ -6078,6 +6080,15 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 >
                                   {item.status}
                                 </span>
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                                    item.emailSent
+                                      ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700'
+                                      : 'bg-amber-950/70 text-amber-300 border-amber-700'
+                                  }`}
+                                >
+                                  {item.emailSent ? 'Correo enviado' : 'Pendiente correo'}
+                                </span>
                               </div>
                               <h5 className="text-base font-bold text-white">
                                 {item.dogName || 'Ejemplar sin nombre'}{' '}
@@ -6093,10 +6104,29 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               <p className="text-[11px] font-mono text-neutral-500">
                                 Recibido: {new Date(item.createdAt).toLocaleString()}
                               </p>
+                              {item.emailError && !item.emailSent && (
+                                <p className="text-[10px] font-mono text-amber-300/90">
+                                  Detalle correo: {item.emailError}
+                                </p>
+                              )}
                             </div>
 
-                            {/* Acciones de estado */}
+                            {/* Acciones de estado y reenvío por correo */}
                             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                disabled={resendingTramiteFolio === item.trackingFolio}
+                                onClick={() => handleResendTramiteEmail(item.trackingFolio)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-bold border bg-[#1B160C] hover:bg-[#2A2012] text-[#FFE885] border-[#D4AF37]/60 transition-all cursor-pointer disabled:opacity-50"
+                                title="Reenviar ficha completa a inbr.oficial@gmail.com"
+                              >
+                                {resendingTramiteFolio === item.trackingFolio ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Mail className="w-3 h-3 text-[#D4AF37]" />
+                                )}
+                                <span>Reenviar Correo</span>
+                              </button>
                               {(['EN_REVISION', 'APROBADO', 'RECHAZADO'] as const).map((nextStatus) => (
                                 <button
                                   key={nextStatus}

@@ -1,51 +1,68 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { BREED_IMAGES } from '../../utils/breedImages';
-import { 
-  Award, 
-  CreditCard, 
-  UploadCloud, 
-  Move, 
-  RotateCcw, 
-  Save, 
-  Eye, 
-  EyeOff, 
-  FileDown, 
-  Sparkles,
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import {
+  Award,
+  CreditCard,
+  UploadCloud,
+  Move,
+  RotateCcw,
+  Save,
+  Eye,
+  EyeOff,
+  FileDown,
   ArrowUp,
   ArrowDown,
   ArrowLeft,
   ArrowRight,
-  Palette,
   Image as ImageIcon,
   Layers,
-  Plus,
   Trash2,
-  Maximize2,
   Crosshair,
   CheckCircle2,
   Loader2,
-  Type,
-  ShieldCheck,
-  Check,
-  QrCode,
-  Dna,
   Crown,
-  Star
+  BookOpen,
+  FileCheck2,
+  SlidersHorizontal,
+  Copy,
+  Grid,
+  Sparkles,
 } from 'lucide-react';
-import html2canvas from 'html2canvas';
-import { jsPDF } from 'jspdf';
-import confetti from 'canvas-confetti';
-import { 
-  CertificateLayoutOffsets, 
+import {
+  CertificateLayoutOffsets,
   LayoutOffsetItem,
-  DEFAULT_CERTIFICATE_OFFSETS, 
+  DEFAULT_CERTIFICATE_OFFSETS,
   sanitizeCertificateOffsets,
-  uploadCmsImage 
+  uploadCmsImage,
+  DocumentTier,
+  DocumentFormatKind,
+  BreedDocumentTemplate,
+  DynamicContentConfig,
 } from '../../utils/dynamicContent';
 import { DogRecord } from '../../data/registryData';
 import { useRegistry } from '../../context/RegistryContext';
 import { buildEightGenPedigree } from '../../utils/pedigreeResolver';
-import { PedigreeQrBadge } from '../PedigreeQrBadge';
+import {
+  TIER_THEMES,
+  INBR_ALL_BREEDS,
+  normalizeBreedTemplateKey,
+  resolveDogLevel,
+  SASHA_SPECIMEN_PRESET,
+} from '../../utils/documentThemes';
+import {
+  captureArtboardCanvas,
+  exportCanvasListToPdf,
+  downloadCanvasAsPng,
+} from '../../utils/highResExport';
+import { ScaledArtboardFrame } from '../documents/ScaledArtboardFrame';
+import {
+  FrontCertificateArtboard,
+  BackGenogramArtboard,
+  PvcCredentialArtboard,
+  LitterCertificateArtboard,
+  PermanenteApplicationArtboard,
+  getCertArtboardDims,
+  PVC_ARTBOARD_DIMS,
+} from '../documents/OfficialDocumentArtboards';
 
 interface AdminDocumentDesignerProps {
   isAdmin: boolean;
@@ -54,6 +71,10 @@ interface AdminDocumentDesignerProps {
   certBackgroundUrl: string;
   certBackBackgroundUrl?: string;
   pvcBackgroundUrl: string;
+  litterBackgroundUrl?: string;
+  siteLogoUrl?: string;
+  tierBackgrounds?: Partial<Record<DocumentTier, Partial<Record<DocumentFormatKind, string>>>>;
+  breedTemplates?: Record<string, BreedDocumentTemplate>;
   orientation?: 'horizontal' | 'vertical';
   showPhoto?: boolean;
   showNotarySeal?: boolean;
@@ -62,21 +83,66 @@ interface AdminDocumentDesignerProps {
   onCertBackgroundChange: (newUrl: string) => void;
   onCertBackBackgroundChange?: (newUrl: string) => void;
   onPvcBackgroundChange: (newUrl: string) => void;
+  onLitterBackgroundChange?: (newUrl: string) => void;
   onOrientationChange?: (orientation: 'horizontal' | 'vertical') => void;
   onShowPhotoChange?: (show: boolean) => void;
   onShowNotarySealChange?: (show: boolean) => void;
   onCleanBackgroundModeChange?: (clean: boolean) => void;
+  onUpdateConfigPatch?: (patch: Partial<DynamicContentConfig>) => void;
   onSaveToSupabase?: () => void;
 }
 
-interface CustomTextItem {
-  id: string;
-  text: string;
-  x: number;
-  y: number;
-  fontSize: number;
-  color?: string;
-}
+type DesignerViewMode = 'front' | 'back' | 'both' | 'pvc' | 'litter' | 'permanente';
+
+const FORMAT_CARDS: Array<{
+  kind: DocumentFormatKind;
+  label: string;
+  shortLabel: string;
+}> = [
+  { kind: 'front', label: 'Certificado Frente', shortLabel: 'Frente' },
+  { kind: 'back', label: 'Genograma Reverso', shortLabel: 'Reverso' },
+  { kind: 'pvc', label: 'Credencial PVC', shortLabel: 'PVC' },
+  { kind: 'litter', label: 'Acta de Camada', shortLabel: 'Camada' },
+  { kind: 'permanente', label: 'Aplicación Permanente', shortLabel: 'Permanente' },
+];
+
+const TIER_LIST: DocumentTier[] = ['ORO', 'PLATA', 'BRONCE'];
+
+const FIELD_CATALOG: Array<{ key: string; label: string; group: 'front' | 'back' | 'pvc'; isImage?: boolean }> = [
+  { key: 'dogNameOffset', label: 'Nombre Ejemplar', group: 'front' },
+  { key: 'regNumberOffset', label: 'Número Registro', group: 'front' },
+  { key: 'microchipOffset', label: 'Microchip ISO', group: 'front' },
+  { key: 'ownerOffset', label: 'Dueño / Propietario', group: 'front' },
+  { key: 'dobOffset', label: 'Fecha Nacimiento', group: 'front' },
+  { key: 'breedOffset', label: 'Raza', group: 'front' },
+  { key: 'genderOffset', label: 'Sexo', group: 'front' },
+  { key: 'colorOffset', label: 'Color', group: 'front' },
+  { key: 'breederOffset', label: 'Criador', group: 'front' },
+  { key: 'dnaOffset', label: 'DNA / ADN', group: 'front' },
+  { key: 'dateOffset', label: 'País / Nivel', group: 'front' },
+  { key: 'logoOffset', label: 'Logo Frente', group: 'front', isImage: true },
+  { key: 'photoOffset', label: 'Foto Ejemplar', group: 'front', isImage: true },
+  { key: 'qrOffset', label: 'QR Frente', group: 'front', isImage: true },
+  { key: 'backDogNameOffset', label: 'Título Genograma', group: 'back' },
+  { key: 'sireOffset', label: 'Padre (G1)', group: 'back' },
+  { key: 'damOffset', label: 'Madre (G1)', group: 'back' },
+  { key: 'grandparentsOffset', label: 'Abuelos (G2)', group: 'back' },
+  { key: 'g3Offset', label: 'Bisabuelos (G3)', group: 'back' },
+  { key: 'g4Offset', label: 'Tatarabuelos (G4)', group: 'back' },
+  { key: 'backLogoOffset', label: 'Logo Reverso', group: 'back', isImage: true },
+  { key: 'backQrOffset', label: 'QR Reverso', group: 'back', isImage: true },
+  { key: 'pvcNameOffset', label: 'Nombre PVC', group: 'pvc' },
+  { key: 'pvcRegOffset', label: 'Registro PVC', group: 'pvc' },
+  { key: 'pvcChipOffset', label: 'Microchip PVC', group: 'pvc' },
+  { key: 'pvcBreedOffset', label: 'Raza PVC', group: 'pvc' },
+  { key: 'pvcColorOffset', label: 'Color PVC', group: 'pvc' },
+  { key: 'pvcDobOffset', label: 'Fecha Nac. PVC', group: 'pvc' },
+  { key: 'pvcOwnerOffset', label: 'Dueño PVC', group: 'pvc' },
+  { key: 'pvcDnaOffset', label: 'DNA PVC', group: 'pvc' },
+  { key: 'pvcLogoOffset', label: 'Logo PVC', group: 'pvc', isImage: true },
+  { key: 'pvcPhotoOffset', label: 'Foto PVC', group: 'pvc', isImage: true },
+  { key: 'pvcQrOffset', label: 'QR PVC', group: 'pvc', isImage: true },
+];
 
 export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
   isAdmin,
@@ -85,2086 +151,1351 @@ export const AdminDocumentDesigner: React.FC<AdminDocumentDesignerProps> = ({
   certBackgroundUrl,
   certBackBackgroundUrl = '',
   pvcBackgroundUrl,
-  orientation = 'vertical',
+  litterBackgroundUrl = '',
+  siteLogoUrl = '/logo-inbr.jpg',
+  tierBackgrounds = {},
+  breedTemplates = {},
+  orientation = 'horizontal',
   showPhoto = false,
-  showNotarySeal = false,
-  cleanBackgroundMode = true,
+  cleanBackgroundMode = false,
   onOffsetsChange,
   onCertBackgroundChange,
   onCertBackBackgroundChange,
   onPvcBackgroundChange,
+  onLitterBackgroundChange,
   onOrientationChange,
   onShowPhotoChange,
-  onShowNotarySealChange,
   onCleanBackgroundModeChange,
+  onUpdateConfigPatch,
   onSaveToSupabase,
 }) => {
   const { allPedigreeDogs: allRegistryDogs } = useRegistry();
-  const [docMode, setDocMode] = useState<'certificate_front' | 'certificate_back' | 'pvc'>('certificate_front');
-  const [selectedDogIndex, setSelectedDogIndex] = useState<number>(0);
-  const [selectedField, setSelectedField] = useState<string>('dogNameOffset');
-  const [feedback, setFeedback] = useState<string | null>(null);
-  const [isUploadingBackground, setIsUploadingBackground] = useState<boolean>(false);
-  const [isUploadingLogo, setIsUploadingLogo] = useState<boolean>(false);
-  const [customLogoUrl, setCustomLogoUrl] = useState<string>('/logo-inbr.jpg');
-  const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
 
-  // Paper Size state: 'letter' (Carta) or 'a4'
-  const [paperSize, setPaperSize] = useState<'letter' | 'a4'>('letter');
+  // Combine SASHA preset + passed dogs cleanly (deduplicated)
+  const availableDogs = useMemo(() => {
+    const map = new Map<string, DogRecord>();
+    map.set(SASHA_SPECIMEN_PRESET.regNumber.toUpperCase(), SASHA_SPECIMEN_PRESET);
+    sampleDogs.forEach((d) => {
+      if (d?.regNumber) {
+        const key = d.regNumber.toUpperCase();
+        if (!map.has(key)) map.set(key, d);
+      }
+    });
+    return Array.from(map.values());
+  }, [sampleDogs]);
 
-  // Transparent Layer Mode: for printing or exporting strictly dynamic data with transparent background
-  const [isTransparentLayer, setIsTransparentLayer] = useState<boolean>(false);
+  const [selectedDogReg, setSelectedDogReg] = useState<string>(SASHA_SPECIMEN_PRESET.regNumber);
+  const currentDog = useMemo(() => {
+    return (
+      availableDogs.find((d) => d.regNumber.toUpperCase() === selectedDogReg.toUpperCase()) ||
+      availableDogs[0] ||
+      SASHA_SPECIMEN_PRESET
+    );
+  }, [availableDogs, selectedDogReg]);
 
-  // Missing data handler: if empty, null, or undefined -> "XXX"
-  const valOrXXX = (val: any): string => {
-    if (val === undefined || val === null) return 'XXX';
-    const str = String(val).trim();
-    return str === '' ? 'XXX' : str.toUpperCase();
-  };
-
-  // Orientation state
-  const [localOrientation, setLocalOrientation] = useState<'horizontal' | 'vertical'>(
-    orientation || 'vertical'
+  const pedigree = useMemo(
+    () => buildEightGenPedigree(currentDog, [...allRegistryDogs, ...availableDogs]),
+    [currentDog, allRegistryDogs, availableDogs]
   );
 
+  // Selected Breed Scope ('GLOBAL' or normalized breed name key)
+  const [selectedBreedKey, setSelectedBreedKey] = useState<string>('GLOBAL');
+
+  // Available breeds dropdown list
+  const breedOptions = useMemo(() => {
+    const entries = new Map<string, string>();
+    INBR_ALL_BREEDS.forEach((b) => entries.set(normalizeBreedTemplateKey(b), b));
+    availableDogs.forEach((d) => {
+      if (d.breed && d.breed.trim()) {
+        const k = normalizeBreedTemplateKey(d.breed);
+        if (k !== 'GLOBAL' && !entries.has(k)) entries.set(k, d.breed.trim());
+      }
+    });
+    Object.entries(breedTemplates || {}).forEach(([k, tpl]) => {
+      if (k !== 'GLOBAL' && !entries.has(k)) {
+        entries.set(k, tpl.breedName || tpl.breed || k);
+      }
+    });
+    return Array.from(entries.entries())
+      .map(([key, label]) => ({ key, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'es'));
+  }, [availableDogs, breedTemplates]);
+
+  // Active tier & format view
+  const [selectedTierMode, setSelectedTierMode] = useState<'AUTO' | DocumentTier>('AUTO');
+  const effectiveTier: DocumentTier =
+    selectedTierMode === 'AUTO' ? resolveDogLevel(currentDog) : selectedTierMode;
+
+  const [viewMode, setViewMode] = useState<DesignerViewMode>('front');
+  const [isEditMode, setIsEditMode] = useState<boolean>(true);
+  const [selectedField, setSelectedField] = useState<string>('dogNameOffset');
+  const [forceShow4G, setForceShow4G] = useState<boolean>(false);
+  const [paperSize, setPaperSize] = useState<'letter' | 'a4'>('letter');
+  const [isTransparentLayer, setIsTransparentLayer] = useState<boolean>(cleanBackgroundMode || false);
+  const [showMatrixPanel, setShowMatrixPanel] = useState<boolean>(true);
+  const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
+
+  const [localOrientation, setLocalOrientation] = useState<'horizontal' | 'vertical'>(orientation);
   useEffect(() => {
-    if (orientation) {
-      setLocalOrientation(orientation);
-    }
+    setLocalOrientation(orientation);
   }, [orientation]);
 
-  const handleSetOrientation = (newOri: 'horizontal' | 'vertical') => {
-    setLocalOrientation(newOri);
-    if (onOrientationChange) {
-      onOrientationChange(newOri);
-    }
-    setFeedback(`Formato cambiado a ${newOri === 'vertical' ? 'Vertical (Carta/A4)' : 'Horizontal (Carta/A4)'}`);
-    setTimeout(() => setFeedback(null), 2500);
-  };
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const showToast = useCallback((msg: string) => {
+    setFeedback(msg);
+    setTimeout(() => setFeedback(null), 3200);
+  }, []);
 
-  // Local live offsets for instant 60fps responsiveness without lag (sanitized against legacy extreme values)
-  const sanitizedIncomingOffsets = sanitizeCertificateOffsets(
-    offsets,
-    Boolean(certBackgroundUrl),
-    Boolean(certBackBackgroundUrl)
-  );
-  const [liveOffsets, setLiveOffsets] = useState<CertificateLayoutOffsets>(sanitizedIncomingOffsets);
-  const offsetsRef = useRef<CertificateLayoutOffsets>(sanitizedIncomingOffsets);
+  const [uploadingTarget, setUploadingTarget] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [isSavingRemote, setIsSavingRemote] = useState<boolean>(false);
 
-  useEffect(() => {
-    const clean = sanitizeCertificateOffsets(
-      offsets,
+  // Resolve effective offsets for selectedBreedKey
+  const activeSavedOffsets = useMemo<CertificateLayoutOffsets>(() => {
+    const breedOffsets =
+      selectedBreedKey !== 'GLOBAL' ? breedTemplates[selectedBreedKey]?.offsets : undefined;
+    return sanitizeCertificateOffsets(
+      {
+        ...DEFAULT_CERTIFICATE_OFFSETS,
+        ...offsets,
+        ...(breedOffsets || {}),
+      },
       Boolean(certBackgroundUrl),
       Boolean(certBackBackgroundUrl)
     );
-    offsetsRef.current = clean;
-    setLiveOffsets(clean);
-  }, [offsets, certBackgroundUrl, certBackBackgroundUrl]);
+  }, [selectedBreedKey, breedTemplates, offsets, certBackgroundUrl, certBackBackgroundUrl]);
 
-  // Custom text elements
-  const [customTexts, setCustomTexts] = useState<CustomTextItem[]>([]);
-  const [editingCustomTextId, setEditingCustomTextId] = useState<string | null>(null);
+  const [liveOffsets, setLiveOffsets] = useState<CertificateLayoutOffsets>(activeSavedOffsets);
+  const offsetsRef = useRef<CertificateLayoutOffsets>(activeSavedOffsets);
 
-  // Dragging & Resizing interaction states
-  const interactionModeRef = useRef<'drag' | 'resize' | null>(null);
-  const activeFieldRef = useRef<string | null>(null);
-  const startMousePosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const startOffsetRef = useRef<LayoutOffsetItem>({ x: 0, y: 0, fontSize: 14 });
-  const [resizingBadge, setResizingBadge] = useState<string | null>(null);
-  const [isInteracting, setIsInteracting] = useState<boolean>(false);
-
-  // Helper to commit offset changes safely without lagging mousemove
-  const commitOffsets = useCallback((newOffsets: CertificateLayoutOffsets) => {
-    offsetsRef.current = newOffsets;
-    setLiveOffsets(newOffsets);
-    onOffsetsChange(newOffsets);
-  }, [onOffsetsChange]);
-
-  // Global window listeners for mousemove & mouseup
   useEffect(() => {
-    const handleGlobalMouseMove = (e: MouseEvent) => {
-      if (!interactionModeRef.current || !activeFieldRef.current || !isAdmin) return;
+    offsetsRef.current = activeSavedOffsets;
+    setLiveOffsets(activeSavedOffsets);
+  }, [activeSavedOffsets]);
 
-      const field = activeFieldRef.current;
-      const dx = Math.round(e.clientX - startMousePosRef.current.x);
-      const dy = Math.round(e.clientY - startMousePosRef.current.y);
+  const selectedBreedLabel = useMemo(() => {
+    if (selectedBreedKey === 'GLOBAL') return 'Global (Todas las Razas)';
+    return breedOptions.find((b) => b.key === selectedBreedKey)?.label || selectedBreedKey;
+  }, [selectedBreedKey, breedOptions]);
 
-      if (interactionModeRef.current === 'drag') {
-        // Move element position (clamped safely so element NEVER flies out of sight)
-        const newX = Math.max(-500, Math.min(500, startOffsetRef.current.x + dx));
-        const newY = Math.max(-600, Math.min(600, startOffsetRef.current.y + dy));
+  // Helper to resolve background strictly for a given breedKey + tier + format
+  const getBackgroundForSlot = useCallback(
+    (breedKey: string, tier: DocumentTier, format: DocumentFormatKind): { url: string; source: 'breed' | 'global' | 'auto' } => {
+      if (breedKey !== 'GLOBAL') {
+        const breedBg = breedTemplates?.[breedKey]?.backgrounds?.[tier]?.[format];
+        if (breedBg) return { url: breedBg, source: 'breed' };
+      }
 
-        const updated = {
+      const globalTierBg = tierBackgrounds?.[tier]?.[format];
+      if (globalTierBg) return { url: globalTierBg, source: 'global' };
+
+      if (format === 'front' && certBackgroundUrl) return { url: certBackgroundUrl, source: 'global' };
+      if (format === 'back' && certBackBackgroundUrl) return { url: certBackBackgroundUrl, source: 'global' };
+      if (format === 'pvc' && pvcBackgroundUrl) return { url: pvcBackgroundUrl, source: 'global' };
+      if (format === 'litter' && litterBackgroundUrl) return { url: litterBackgroundUrl, source: 'global' };
+
+      return { url: '', source: 'auto' };
+    },
+    [breedTemplates, tierBackgrounds, certBackgroundUrl, certBackBackgroundUrl, pvcBackgroundUrl, litterBackgroundUrl]
+  );
+
+  // Active preview backgrounds
+  const frontBg = getBackgroundForSlot(selectedBreedKey, effectiveTier, 'front').url;
+  const backBg = getBackgroundForSlot(selectedBreedKey, effectiveTier, 'back').url;
+  const pvcBg = getBackgroundForSlot(selectedBreedKey, effectiveTier, 'pvc').url;
+  const litterBg = getBackgroundForSlot(selectedBreedKey, effectiveTier, 'litter').url;
+  const permanenteBg = getBackgroundForSlot(selectedBreedKey, effectiveTier, 'permanente').url;
+
+  // Commit offsets either to Global (`certificateOffsets`) or Specific Breed (`breedTemplates[breedKey].offsets`)
+  const commitOffsets = useCallback(
+    (nextOffsets: CertificateLayoutOffsets) => {
+      offsetsRef.current = nextOffsets;
+      setLiveOffsets(nextOffsets);
+
+      if (selectedBreedKey === 'GLOBAL') {
+        onOffsetsChange(nextOffsets);
+      } else if (onUpdateConfigPatch) {
+        const prevTpl = breedTemplates?.[selectedBreedKey] || {
+          breedName: selectedBreedLabel,
+          breed: selectedBreedLabel,
+        };
+        onUpdateConfigPatch({
+          breedTemplates: {
+            ...(breedTemplates || {}),
+            [selectedBreedKey]: {
+              ...prevTpl,
+              breedName: selectedBreedLabel,
+              breed: selectedBreedLabel,
+              offsets: nextOffsets,
+            },
+          },
+        });
+      }
+    },
+    [selectedBreedKey, selectedBreedLabel, breedTemplates, onOffsetsChange, onUpdateConfigPatch]
+  );
+
+  // Pointer drag / resize state
+  const [dragMode, setDragMode] = useState<'drag' | 'resize' | null>(null);
+  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [dragInit, setDragInit] = useState({ x: 0, y: 0, fontSize: 14, width: 100 });
+
+  const handleFieldPointerDown = (fieldKey: string, e: React.PointerEvent) => {
+    if (!isAdmin || !isEditMode) return;
+    setSelectedField(fieldKey);
+    setDragMode('drag');
+    setDragStart({ x: e.clientX, y: e.clientY });
+    const item = (offsetsRef.current as any)[fieldKey] || { x: 0, y: 0, fontSize: 14, width: 100 };
+    setDragInit({
+      x: item.x || 0,
+      y: item.y || 0,
+      fontSize: item.fontSize || 14,
+      width: item.width || 100,
+    });
+  };
+
+  const handleFieldResizeDown = (fieldKey: string, e: React.PointerEvent) => {
+    if (!isAdmin || !isEditMode) return;
+    setSelectedField(fieldKey);
+    setDragMode('resize');
+    setDragStart({ x: e.clientX, y: e.clientY });
+    const item = (offsetsRef.current as any)[fieldKey] || { x: 0, y: 0, fontSize: 14, width: 100 };
+    setDragInit({
+      x: item.x || 0,
+      y: item.y || 0,
+      fontSize: item.fontSize || 14,
+      width: item.width || 100,
+    });
+  };
+
+  useEffect(() => {
+    if (!dragMode || !selectedField) return;
+
+    const handleMove = (e: PointerEvent) => {
+      const dx = Math.round(e.clientX - dragStart.x);
+      const dy = Math.round(e.clientY - dragStart.y);
+      const cur = (offsetsRef.current as any)[selectedField] || { x: 0, y: 0, fontSize: 14 };
+
+      if (dragMode === 'drag') {
+        const next: CertificateLayoutOffsets = {
           ...offsetsRef.current,
-          [field]: {
-            ...startOffsetRef.current,
-            x: newX,
-            y: newY,
+          [selectedField]: {
+            ...cur,
+            x: dragInit.x + dx,
+            y: dragInit.y + dy,
           },
         };
-        offsetsRef.current = updated;
-        setLiveOffsets(updated);
-      } else if (interactionModeRef.current === 'resize') {
-        // Corner resize: mouse movement outward increases size, inward decreases
-        const delta = Math.round((dx + dy) / 2);
-
-        // Check if element is an image/logo/photo/seal/qr or text
-        const isImageOrLogo = field.includes('logo') || field.includes('Logo') || 
-                              field.includes('photo') || field.includes('Photo') || 
-                              field.includes('seal') || field.includes('qr') || field.includes('Qr');
-
-        if (isImageOrLogo) {
-          const baseSize = startOffsetRef.current.width || 80;
-          const newSize = Math.max(30, Math.min(260, baseSize + delta));
-          const updated = {
+        offsetsRef.current = next;
+        setLiveOffsets(next);
+      } else {
+        const isImg = /logo|photo|qr|seal/i.test(selectedField);
+        if (isImg) {
+          const delta = Math.round((dx + dy) / 2);
+          const nextW = Math.max(40, Math.min(340, dragInit.width + delta));
+          const next: CertificateLayoutOffsets = {
             ...offsetsRef.current,
-            [field]: {
-              ...startOffsetRef.current,
-              width: newSize,
-              height: newSize,
-              scale: Number((newSize / 80).toFixed(2)),
+            [selectedField]: {
+              ...cur,
+              width: nextW,
+              height: nextW,
             },
           };
-          offsetsRef.current = updated;
-          setLiveOffsets(updated);
-          setResizingBadge(`${newSize}px`);
+          offsetsRef.current = next;
+          setLiveOffsets(next);
         } else {
-          // Text element font size
-          const baseFontSize = startOffsetRef.current.fontSize || 14;
-          const newFontSize = Math.max(8, Math.min(64, Math.round(baseFontSize + delta / 3)));
-          const updated = {
+          const nextFont = Math.max(8, Math.min(64, Math.round(dragInit.fontSize + dy / 3)));
+          const next: CertificateLayoutOffsets = {
             ...offsetsRef.current,
-            [field]: {
-              ...startOffsetRef.current,
-              fontSize: newFontSize,
+            [selectedField]: {
+              ...cur,
+              fontSize: nextFont,
             },
           };
-          offsetsRef.current = updated;
-          setLiveOffsets(updated);
-          setResizingBadge(`${newFontSize}px`);
+          offsetsRef.current = next;
+          setLiveOffsets(next);
         }
       }
     };
 
-    const handleGlobalMouseUp = () => {
-      if (interactionModeRef.current && activeFieldRef.current) {
-        // Commit final state to parent & dynamicContent
-        commitOffsets(offsetsRef.current);
-        interactionModeRef.current = null;
-        activeFieldRef.current = null;
-        setIsInteracting(false);
-        setResizingBadge(null);
-      }
+    const handleUp = () => {
+      setDragMode(null);
+      commitOffsets(offsetsRef.current);
+      showToast(`Posición guardada (${selectedField})`);
     };
 
-    window.addEventListener('mousemove', handleGlobalMouseMove);
-    window.addEventListener('mouseup', handleGlobalMouseUp);
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
     return () => {
-      window.removeEventListener('mousemove', handleGlobalMouseMove);
-      window.removeEventListener('mouseup', handleGlobalMouseUp);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
     };
-  }, [isAdmin, commitOffsets]);
+  }, [dragMode, selectedField, dragStart, dragInit, commitOffsets, showToast]);
 
-  // Start drag on body of element
-  const handleStartDrag = (fieldKey: string, e: React.MouseEvent) => {
-    if (!isAdmin) return;
-    if ((e.target as HTMLElement).closest('.designer-corner-handle') || (e.target as HTMLElement).closest('.designer-mini-toolbar')) {
-      return;
-    }
-    e.stopPropagation();
-    setSelectedField(fieldKey);
-    interactionModeRef.current = 'drag';
-    activeFieldRef.current = fieldKey;
-    setIsInteracting(true);
-    startMousePosRef.current = { x: e.clientX, y: e.clientY };
-
-    const current = (offsetsRef.current as any)[fieldKey] || { x: 0, y: 0, fontSize: 14 };
-    startOffsetRef.current = { ...current };
-  };
-
-  // Start resize from corner handle with mouse
-  const handleStartResize = (fieldKey: string, e: React.MouseEvent) => {
-    if (!isAdmin) return;
-    e.stopPropagation();
-    e.preventDefault();
-    setSelectedField(fieldKey);
-    interactionModeRef.current = 'resize';
-    activeFieldRef.current = fieldKey;
-    setIsInteracting(true);
-    startMousePosRef.current = { x: e.clientX, y: e.clientY };
-
-    const current = (offsetsRef.current as any)[fieldKey] || { x: 0, y: 0, fontSize: 14 };
-    startOffsetRef.current = { ...current };
-  };
-
-  // Center or reset an individual element
-  const handleCenterElement = (fieldKey: string, e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    const current = (offsetsRef.current as any)[fieldKey] || { x: 0, y: 0, fontSize: 14 };
-    const updated = {
-      ...offsetsRef.current,
-      [fieldKey]: {
-        ...current,
-        x: 0,
-        y: 0,
-      },
-    };
-    commitOffsets(updated);
-    setFeedback(`Posición de ${fieldKey} centrada en (0, 0).`);
-    setTimeout(() => setFeedback(null), 2500);
-  };
-
-  // Adjust font size or scale by step
-  const handleStepSize = (fieldKey: string, delta: number, e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    const current = (offsetsRef.current as any)[fieldKey] || { x: 0, y: 0, fontSize: 14 };
-    const isImageOrLogo = fieldKey.includes('logo') || fieldKey.includes('Logo') || 
-                          fieldKey.includes('photo') || fieldKey.includes('Photo') || 
-                          fieldKey.includes('seal') || fieldKey.includes('qr') || fieldKey.includes('Qr');
-
-    if (isImageOrLogo) {
-      const currentWidth = current.width || 80;
-      const newWidth = Math.max(30, Math.min(260, currentWidth + delta * 8));
-      const updated = {
-        ...offsetsRef.current,
-        [fieldKey]: {
-          ...current,
-          width: newWidth,
-          height: newWidth,
-          scale: Number((newWidth / 80).toFixed(2)),
-        },
-      };
-      commitOffsets(updated);
-    } else {
-      const newFontSize = Math.max(8, Math.min(64, (current.fontSize || 14) + delta));
-      const updated = {
-        ...offsetsRef.current,
-        [fieldKey]: {
-          ...current,
-          fontSize: newFontSize,
-        },
-      };
-      commitOffsets(updated);
-    }
-  };
-
-  // Toggle hide/delete element
-  const handleToggleHide = (fieldKey: string, e?: React.MouseEvent) => {
-    e?.stopPropagation();
-    const current = (offsetsRef.current as any)[fieldKey] || { x: 0, y: 0, fontSize: 14 };
-    const updated = {
-      ...offsetsRef.current,
-      [fieldKey]: {
-        ...current,
-        hidden: !current.hidden,
-      },
-    };
-    commitOffsets(updated);
-    setFeedback(current.hidden ? `Elemento visible.` : `Elemento ocultado.`);
-    setTimeout(() => setFeedback(null), 2000);
-  };
-
-  // 1-CLICK: RECUPERAR / CENTRAR LOGO
-  const handleRecoverLogo = () => {
-    const targetKey = docMode === 'pvc' ? 'pvcLogoOffset' : 'logoOffset';
-    const current = (offsetsRef.current as any)[targetKey] || { x: 0, y: 0, fontSize: 14 };
-    const updated = {
-      ...offsetsRef.current,
-      [targetKey]: {
-        ...current,
-        x: 0,
-        y: 0,
-        width: 80,
-        height: 80,
-        scale: 1,
-        hidden: false,
-      },
-    };
-    commitOffsets(updated);
-    setSelectedField(targetKey);
-    setFeedback('🎯 Logotipo recuperado y centrado exitosamente en la hoja.');
-    setTimeout(() => setFeedback(null), 3000);
-  };
-
-  // 1-CLICK: RECUPERAR TODOS LOS ELEMENTOS
-  const handleResetToDefault = () => {
-    if (!isAdmin) return;
-    if (confirm('¿Restablecer todas las posiciones y tamaños a la configuración original de fábrica?')) {
-      commitOffsets(DEFAULT_CERTIFICATE_OFFSETS);
-      onCertBackgroundChange('');
-      if (onCertBackBackgroundChange) onCertBackBackgroundChange('');
-      onPvcBackgroundChange('');
-      handleSetOrientation('vertical');
-      if (onShowPhotoChange) onShowPhotoChange(false);
-      if (onShowNotarySealChange) onShowNotarySealChange(false);
-      if (onCleanBackgroundModeChange) onCleanBackgroundModeChange(true);
-      setCustomTexts([]);
-      setFeedback('Posiciones y fondos restablecidos a valores por defecto.');
-      setTimeout(() => setFeedback(null), 3000);
-    }
-  };
-
-  // Acomodar oficialmente todo el diseño con datos, tipografía y colores de la imagen
-  const handleAccommodateCertificate = () => {
-    commitOffsets({
-      ...DEFAULT_CERTIFICATE_OFFSETS,
-      logoOffset: { x: 0, y: 0, fontSize: 14, width: 104, height: 104 },
-      headerTitleOffset: { x: 0, y: 0, fontSize: 32 },
-      dogNameOffset: { x: 0, y: 0, fontSize: 36 },
-      regNumberOffset: { x: 0, y: 0, fontSize: 14 },
-      microchipOffset: { x: 0, y: 0, fontSize: 13 },
-      breedOffset: { x: 0, y: 0, fontSize: 13 },
-      colorOffset: { x: 0, y: 0, fontSize: 13 },
-      genderOffset: { x: 0, y: 0, fontSize: 13 },
-      dobOffset: { x: 0, y: 0, fontSize: 13 },
-      ownerOffset: { x: 0, y: 0, fontSize: 13 },
-      breederOffset: { x: 0, y: 0, fontSize: 13 },
-      sireOffset: { x: 0, y: 0, fontSize: 12 },
-      damOffset: { x: 0, y: 0, fontSize: 12 },
-      qrOffset: { x: 0, y: 0, fontSize: 14 },
-      sealOffset: { x: 0, y: 0, fontSize: 12 },
-      dateOffset: { x: 0, y: 0, fontSize: 12 },
-    });
-    setFeedback('✓ ¡Diseño acomodado con tipografías de gala (Pinyon Script, Great Vibes, Montserrat) y colores oficiales de INBR!');
-    setTimeout(() => setFeedback(null), 3000);
-  };
-
-  // Subir Fondo Personalizado
-  const handleUploadBackground = async (file: File) => {
-    if (!isAdmin) return;
-    setIsUploadingBackground(true);
-    try {
-      const url = await uploadCmsImage(file);
-      if (docMode === 'pvc') {
-        onPvcBackgroundChange(url);
-        setFeedback('Fondo de credencial PVC personalizado cargado exitosamente.');
-      } else if (docMode === 'certificate_back') {
-        if (onCertBackBackgroundChange) onCertBackBackgroundChange(url);
-        setFeedback('Fondo del reverso (genograma) cargado exitosamente.');
-      } else {
-        onCertBackgroundChange(url);
-        setFeedback('Fondo del frente del certificado cargado exitosamente.');
-      }
-      setTimeout(() => setFeedback(null), 3500);
-    } catch (e) {
-      console.error(e);
-      alert('Error al subir la imagen de fondo.');
-    } finally {
-      setIsUploadingBackground(false);
-    }
-  };
-
-  // Subir Logo Personalizado
-  const handleUploadLogo = async (file: File) => {
-    if (!isAdmin) return;
-    setIsUploadingLogo(true);
-    try {
-      const url = await uploadCmsImage(file);
-      setCustomLogoUrl(url);
-      setFeedback('Nuevo logo oficial cargado y aplicado.');
-      setTimeout(() => setFeedback(null), 3000);
-    } catch (e) {
-      console.error(e);
-      alert('Error al subir el nuevo logo.');
-    } finally {
-      setIsUploadingLogo(false);
-    }
-  };
-
-  // Agregar Texto Personalizado
-  const handleAddCustomText = () => {
-    const newId = `customText_${Date.now()}`;
-    const newText: CustomTextItem = {
-      id: newId,
-      text: 'Nuevo Texto Personalizado',
-      x: 0,
-      y: 0,
-      fontSize: 16,
-      color: '#1A1A1A',
-    };
-    setCustomTexts((prev) => [...prev, newText]);
-    setSelectedField(newId);
-    setFeedback('Texto agregado. Haz clic sostenido para moverlo o de la esquina para cambiar su tamaño.');
-    setTimeout(() => setFeedback(null), 3500);
-  };
-
-  // DESCARGAR CAPA PNG TRANSPARENTE DIRECTA (300 DPI)
-  const handleExportTransparentPng = async () => {
-    if (isExportingPdf) return;
-    setIsExportingPdf(true);
-    setFeedback('Generando Capa Transparente PNG (300 DPI) para sobreponer en plantilla...');
-
-    try {
-      const canvasId = docMode === 'pvc' 
-        ? 'designer-pvc-canvas' 
-        : docMode === 'certificate_back'
-        ? 'designer-certificate-back-canvas'
-        : 'designer-certificate-canvas';
-
-      const el = document.getElementById(canvasId);
-      if (!el) throw new Error('No se encontró el lienzo.');
-
-      const imgs = Array.from(el.querySelectorAll('img'));
-      imgs.forEach((img) => {
-        try { img.crossOrigin = 'anonymous'; } catch {}
-      });
-
-      const canvas = await html2canvas(el, {
-        scale: 3,
-        useCORS: true,
-        allowTaint: false,
-        backgroundColor: null, // 100% TRANSPARENTE
-        logging: false,
-      });
-
-      const dogName = valOrXXX(activeDog.name).replace(/[^a-zA-Z0-9_-]/g, '_');
-      const link = document.createElement('a');
-      link.download = `INBR_Capa_Transparente_${dogName}_${paperSize.toUpperCase()}_${localOrientation.toUpperCase()}.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
-
-      try {
-        confetti({
-          particleCount: 50,
-          spread: 60,
-          origin: { y: 0.6 },
-          colors: ['#D4AF37', '#FFE885', '#FFFFFF'],
-        });
-      } catch {}
-
-      setFeedback('✓ ¡Capa PNG transparente descargada exitosamente!');
-      setTimeout(() => setFeedback(null), 3000);
-    } catch (err) {
-      console.error('Error al generar capa transparente PNG:', err);
-      alert('Hubo un problema al exportar la capa transparente PNG.');
-    } finally {
-      setIsExportingPdf(false);
-    }
-  };
-
-  // DESCARGAR PDF DIRECTO DESDE EL DISEÑADOR
-  const handleExportDesignerPdf = async () => {
-    if (isExportingPdf) return;
-    setIsExportingPdf(true);
-    setFeedback('Generando PDF en alta resolución con tus ajustes...');
-
-    try {
-      const canvasId = docMode === 'pvc' 
-        ? 'designer-pvc-canvas' 
-        : docMode === 'certificate_back'
-        ? 'designer-certificate-back-canvas'
-        : 'designer-certificate-canvas';
-
-      const el = document.getElementById(canvasId);
-      if (!el) throw new Error('No se encontró el lienzo del documento.');
-
-      // Ensure images crossOrigin
-      const imgs = Array.from(el.querySelectorAll('img'));
-      imgs.forEach((img) => {
-        try { img.crossOrigin = 'anonymous'; } catch {}
-      });
-
-      const isVert = localOrientation === 'vertical' && docMode !== 'pvc';
-
-      const canvas = await html2canvas(el, {
-        scale: 2.5,
-        useCORS: true,
-        allowTaint: false,
-        backgroundColor: isTransparentLayer ? null : '#FFFFFF',
-        logging: false,
-      });
-
-      const imgData = canvas.toDataURL(isTransparentLayer ? 'image/png' : 'image/jpeg', 0.98);
-      const dogName = valOrXXX(activeDog.name).replace(/[^a-zA-Z0-9_-]/g, '_');
-
-      if (docMode === 'pvc') {
-        const pdf = new jsPDF({
-          orientation: 'landscape',
-          unit: 'mm',
-          format: [85.6, 54],
-        });
-        pdf.addImage(imgData, isTransparentLayer ? 'PNG' : 'JPEG', 0, 0, 85.6, 54);
-        pdf.save(`INBR_Credencial_PVC_${dogName}.pdf`);
-      } else {
-        const isLetter = paperSize === 'letter';
-        const pdf = new jsPDF({
-          orientation: isVert ? 'portrait' : 'landscape',
-          unit: 'mm',
-          format: isLetter ? 'letter' : 'a4',
-          compress: true,
-        });
-        const pdfWidth = isVert ? (isLetter ? 215.9 : 210) : (isLetter ? 279.4 : 297);
-        const pdfHeight = isVert ? (isLetter ? 279.4 : 297) : (isLetter ? 215.9 : 210);
-        pdf.addImage(imgData, isTransparentLayer ? 'PNG' : 'JPEG', 0, 0, pdfWidth, pdfHeight, undefined, 'FAST');
-        pdf.save(`INBR_Certificado_${dogName}_${paperSize.toUpperCase()}_${isVert ? 'VERTICAL' : 'HORIZONTAL'}.pdf`);
-      }
-
-      try {
-        confetti({
-          particleCount: 50,
-          spread: 60,
-          origin: { y: 0.6 },
-          colors: ['#D4AF37', '#FFE885', '#FFFFFF'],
-        });
-      } catch {}
-
-      setFeedback('✓ ¡PDF descargado exitosamente!');
-      setTimeout(() => setFeedback(null), 3000);
-    } catch (err) {
-      console.error('Error al generar PDF:', err);
-      alert('Hubo un problema al generar el archivo PDF.');
-    } finally {
-      setIsExportingPdf(false);
-    }
-  };
-
-  const activeDog = sampleDogs[selectedDogIndex] || {
-    name: 'COOPER',
-    regNumber: 'F110428',
-    microchip: '981098108420001',
-    breed: 'AMERICAN BULLY',
-    variety: 'POCKET',
-    color: 'CHOCOLATE & TAN',
-    owner: 'PUPPY DREAMS',
-    breeder: 'PUPPY DREAMS',
-    dob: '2023-04-12',
-    gender: 'Macho' as const,
-    country: 'MÉXICO',
-    sire: 'PUPPY DREAMS TITAN',
-    sireReg: 'F110010',
-    dam: 'PUPPY DREAMS LUNA',
-    damReg: 'F110011',
-    points: 350,
-    titles: ['CH'],
-    imageUrl: BREED_IMAGES.americanBully,
-    status: 'ACTIVE_VALIDATED' as const,
-  };
-
-  const activePedigree = buildEightGenPedigree(
-    activeDog,
-    allRegistryDogs.length > 0 ? allRegistryDogs : sampleDogs
-  );
-
-  const activeBackgroundUrl = 
-    docMode === 'pvc' 
-      ? pvcBackgroundUrl 
-      : docMode === 'certificate_back' 
-      ? certBackBackgroundUrl 
-      : certBackgroundUrl;
-
-  // Render interactive element wrapper with corner handle and mini toolbar
-  const renderInteractiveElement = (
-    fieldKey: string,
-    label: string,
-    children: React.ReactNode,
-    options?: {
-      isImage?: boolean;
-      defaultWidth?: number;
-      className?: string;
-    }
+  // Upload background for specific Breed (or Global) + Tier + Format
+  const handleUploadFormatBackground = async (
+    file: File,
+    tier: DocumentTier,
+    format: DocumentFormatKind
   ) => {
-    const item = (liveOffsets as any)[fieldKey] || { x: 0, y: 0, fontSize: 14 };
-    if (item.hidden) return null;
+    if (!isAdmin) return;
+    const tag = `${selectedBreedKey}-${tier}-${format}`;
+    setUploadingTarget(tag);
+    try {
+      const url = await uploadCmsImage(file);
 
-    const isSelected = selectedField === fieldKey;
-    const isImage = options?.isImage || false;
-    const width = item.width || options?.defaultWidth || (isImage ? 80 : undefined);
-    const height = item.height || options?.defaultWidth || (isImage ? 80 : undefined);
+      if (selectedBreedKey !== 'GLOBAL') {
+        if (onUpdateConfigPatch) {
+          const prevTpl = breedTemplates?.[selectedBreedKey] || {
+            breedName: selectedBreedLabel,
+            breed: selectedBreedLabel,
+          };
+          const prevBgs = prevTpl.backgrounds || {};
+          onUpdateConfigPatch({
+            breedTemplates: {
+              ...(breedTemplates || {}),
+              [selectedBreedKey]: {
+                ...prevTpl,
+                breedName: selectedBreedLabel,
+                breed: selectedBreedLabel,
+                backgrounds: {
+                  ...prevBgs,
+                  [tier]: {
+                    ...(prevBgs[tier] || {}),
+                    [format]: url,
+                  },
+                },
+              },
+            },
+          });
+        }
+      } else {
+        if (onUpdateConfigPatch) {
+          onUpdateConfigPatch({
+            tierBackgrounds: {
+              ...(tierBackgrounds || {}),
+              [tier]: {
+                ...(tierBackgrounds?.[tier] || {}),
+                [format]: url,
+              },
+            },
+          });
+        }
+        // Keep legacy fields synced for ORO global baseline
+        if (tier === 'ORO') {
+          if (format === 'front') onCertBackgroundChange(url);
+          if (format === 'back' && onCertBackBackgroundChange) onCertBackBackgroundChange(url);
+          if (format === 'pvc') onPvcBackgroundChange(url);
+          if (format === 'litter' && onLitterBackgroundChange) onLitterBackgroundChange(url);
+        }
+      }
 
-    return (
-      <div
-        id={`designer-el-${fieldKey}`}
-        onMouseDown={(e) => handleStartDrag(fieldKey, e)}
-        onClick={(e) => {
-          e.stopPropagation();
-          setSelectedField(fieldKey);
-        }}
-        className={`group relative select-none transition-shadow cursor-grab active:cursor-grabbing inline-block ${
-          options?.className || ''
-        } ${
-          isSelected
-            ? 'ring-2 ring-[#D4AF37] bg-[#D4AF37]/10 rounded-lg shadow-lg z-30'
-            : 'hover:ring-1 hover:ring-[#D4AF37]/50 rounded-lg'
-        }`}
-        style={{
-          transform: `translate(${item.x || 0}px, ${item.y || 0}px)`,
-          width: width ? `${width}px` : undefined,
-          height: height ? `${height}px` : undefined,
-        }}
-      >
-        {/* Floating Mini-Toolbar when element is selected */}
-        {isSelected && isAdmin && (
-          <div 
-            className="designer-mini-toolbar absolute -top-8 left-1/2 -translate-x-1/2 z-50 bg-black/95 text-white border border-[#D4AF37] px-2 py-0.5 rounded-lg text-[10px] font-mono flex items-center gap-1.5 shadow-2xl whitespace-nowrap pointer-events-auto"
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <span className="font-bold text-[#FFE885]">{label}</span>
-            <span className="text-neutral-400">({item.x || 0}, {item.y || 0})</span>
-
-            <div className="flex items-center gap-1 border-l border-neutral-700 pl-1.5">
-              <button
-                type="button"
-                onClick={(e) => handleStepSize(fieldKey, -1, e)}
-                className="px-1.5 py-0.5 bg-neutral-800 hover:bg-neutral-700 rounded font-bold text-[9px] text-neutral-200"
-                title="Hacer más chico"
-              >
-                -
-              </button>
-              <button
-                type="button"
-                onClick={(e) => handleStepSize(fieldKey, 1, e)}
-                className="px-1.5 py-0.5 bg-neutral-800 hover:bg-neutral-700 rounded font-bold text-[9px] text-neutral-200"
-                title="Hacer más grande"
-              >
-                +
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={(e) => handleCenterElement(fieldKey, e)}
-              className="p-1 text-emerald-400 hover:text-emerald-200 hover:bg-neutral-800 rounded"
-              title="Centrar en pantalla (0,0)"
-            >
-              <Crosshair className="w-3 h-3" />
-            </button>
-
-            <button
-              type="button"
-              onClick={(e) => handleToggleHide(fieldKey, e)}
-              className="p-1 text-rose-400 hover:text-rose-200 hover:bg-neutral-800 rounded"
-              title="Ocultar elemento"
-            >
-              <Trash2 className="w-3 h-3" />
-            </button>
-          </div>
-        )}
-
-        {/* Content */}
-        {children}
-
-        {/* Corner Resize Handle with mouse on bottom-right corner */}
-        {isAdmin && (
-          <div
-            onMouseDown={(e) => handleStartResize(fieldKey, e)}
-            className="designer-corner-handle absolute -bottom-1.5 -right-1.5 w-4 h-4 bg-[#D4AF37] border-2 border-black rounded-full cursor-se-resize shadow-md flex items-center justify-center opacity-80 hover:opacity-100 hover:scale-125 transition-transform z-40"
-            title="Arrastra esta esquina con el ratón para cambiar el tamaño"
-          >
-            <Maximize2 className="w-2.5 h-2.5 text-black" />
-          </div>
-        )}
-
-        {/* Live resize tooltip badge */}
-        {resizingBadge && selectedField === fieldKey && (
-          <div className="absolute -bottom-7 left-1/2 -translate-x-1/2 bg-[#D4AF37] text-black font-black font-mono text-[9px] px-1.5 py-0.5 rounded shadow z-50 animate-bounce">
-            {resizingBadge}
-          </div>
-        )}
-      </div>
-    );
+      showToast(`Fondo ${tier} (${format.toUpperCase()}) actualizado para ${selectedBreedLabel}.`);
+    } catch (err) {
+      console.error('Error uploading background:', err);
+      showToast('Error al subir el fondo. Intenta con PNG o JPG.');
+    } finally {
+      setUploadingTarget(null);
+    }
   };
+
+  const handleClearFormatBackground = (tier: DocumentTier, format: DocumentFormatKind) => {
+    if (!isAdmin) return;
+    if (selectedBreedKey !== 'GLOBAL') {
+      const prevTpl = breedTemplates?.[selectedBreedKey];
+      if (!prevTpl || !onUpdateConfigPatch) return;
+      onUpdateConfigPatch({
+        breedTemplates: {
+          ...(breedTemplates || {}),
+          [selectedBreedKey]: {
+            ...prevTpl,
+            backgrounds: {
+              ...(prevTpl.backgrounds || {}),
+              [tier]: {
+                ...(prevTpl.backgrounds?.[tier] || {}),
+                [format]: '',
+              },
+            },
+          },
+        },
+      });
+    } else {
+      if (onUpdateConfigPatch) {
+        onUpdateConfigPatch({
+          tierBackgrounds: {
+            ...(tierBackgrounds || {}),
+            [tier]: {
+              ...(tierBackgrounds?.[tier] || {}),
+              [format]: '',
+            },
+          },
+        });
+      }
+      if (tier === 'ORO') {
+        if (format === 'front') onCertBackgroundChange('');
+        if (format === 'back' && onCertBackBackgroundChange) onCertBackBackgroundChange('');
+        if (format === 'pvc') onPvcBackgroundChange('');
+        if (format === 'litter' && onLitterBackgroundChange) onLitterBackgroundChange('');
+      }
+    }
+    showToast(`Fondo ${tier} (${format.toUpperCase()}) restaurado a diseño automático.`);
+  };
+
+  const handleUploadCustomLogo = async (file: File) => {
+    if (!isAdmin) return;
+    setUploadingTarget('logo');
+    try {
+      const url = await uploadCmsImage(file);
+      onUpdateConfigPatch?.({ siteLogoUrl: url });
+      showToast('Logo oficial actualizado en el estudio y documentos.');
+    } catch (err) {
+      console.error(err);
+      showToast('No se pudo subir el logo.');
+    } finally {
+      setUploadingTarget(null);
+    }
+  };
+
+  const handleCopyGlobalToBreed = () => {
+    if (selectedBreedKey === 'GLOBAL' || !onUpdateConfigPatch) return;
+    onUpdateConfigPatch({
+      breedTemplates: {
+        ...(breedTemplates || {}),
+        [selectedBreedKey]: {
+          breedName: selectedBreedLabel,
+          breed: selectedBreedLabel,
+          backgrounds: {
+            ORO: { ...(tierBackgrounds?.ORO || {}) },
+            PLATA: { ...(tierBackgrounds?.PLATA || {}) },
+            BRONCE: { ...(tierBackgrounds?.BRONCE || {}) },
+          },
+          offsets: { ...offsets },
+        },
+      },
+    });
+    showToast(`Plantilla global copiada a ${selectedBreedLabel}.`);
+  };
+
+  const handleResetBreedOffsets = () => {
+    commitOffsets({ ...DEFAULT_CERTIFICATE_OFFSETS });
+    setShowResetConfirm(false);
+    showToast(`Coordenadas restauradas para ${selectedBreedLabel}.`);
+  };
+
+  // High-DPI Exports (PNG & PDF 300 DPI)
+  const handleExportPng = async () => {
+    setIsExporting(true);
+    try {
+      const targetId =
+        viewMode === 'front' || viewMode === 'both'
+          ? 'designer-artboard-front'
+          : viewMode === 'back'
+          ? 'designer-artboard-back'
+          : viewMode === 'pvc'
+          ? 'designer-artboard-pvc'
+          : viewMode === 'litter'
+          ? 'designer-artboard-litter'
+          : 'designer-artboard-permanente';
+
+      const canvas = await captureArtboardCanvas(targetId, {
+        scale: 2.5,
+        transparent: isTransparentLayer,
+        backgroundColor: isTransparentLayer ? null : '#FFFFFF',
+      });
+      downloadCanvasAsPng(canvas, `INBR-${viewMode.toUpperCase()}-${currentDog.regNumber}`);
+      if (viewMode === 'both') {
+        const backCanvas = await captureArtboardCanvas('designer-artboard-back', {
+          scale: 2.5,
+          transparent: isTransparentLayer,
+          backgroundColor: isTransparentLayer ? null : '#FFFFFF',
+        });
+        downloadCanvasAsPng(backCanvas, `INBR-GENOGRAMA-${currentDog.regNumber}`);
+      }
+      showToast('PNG HD (300 DPI) exportado correctamente.');
+    } catch (err) {
+      console.error(err);
+      showToast('No se pudo exportar el PNG.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    setIsExporting(true);
+    try {
+      const opt = {
+        scale: 2.5,
+        transparent: false,
+        backgroundColor: '#FFFFFF',
+      };
+      const ori = localOrientation === 'horizontal' ? 'landscape' : 'portrait';
+
+      if (viewMode === 'both') {
+        const frontC = await captureArtboardCanvas('designer-artboard-front', opt);
+        const backC = await captureArtboardCanvas('designer-artboard-back', opt);
+        await exportCanvasListToPdf(
+          [
+            { canvas: frontC, orientation: ori, format: paperSize },
+            { canvas: backC, orientation: ori, format: paperSize },
+          ],
+          `INBR-${currentDog.regNumber}-DOBLE-CARA.pdf`
+        );
+      } else if (viewMode === 'pvc') {
+        const pvcC = await captureArtboardCanvas('designer-artboard-pvc', opt);
+        await exportCanvasListToPdf(
+          [{ canvas: pvcC, orientation: 'landscape', format: [85.6, 53.98] }],
+          `INBR-PVC-${currentDog.regNumber}.pdf`
+        );
+      } else if (viewMode === 'permanente') {
+        const permC = await captureArtboardCanvas('designer-artboard-permanente', opt);
+        await exportCanvasListToPdf(
+          [{ canvas: permC, orientation: 'portrait', format: paperSize }],
+          `INBR-PERMANENTE-${currentDog.regNumber}.pdf`
+        );
+      } else {
+        const targetId =
+          viewMode === 'front'
+            ? 'designer-artboard-front'
+            : viewMode === 'back'
+            ? 'designer-artboard-back'
+            : 'designer-artboard-litter';
+        const singleC = await captureArtboardCanvas(targetId, opt);
+        await exportCanvasListToPdf(
+          [{ canvas: singleC, orientation: ori, format: paperSize }],
+          `INBR-${viewMode.toUpperCase()}-${currentDog.regNumber}.pdf`
+        );
+      }
+      showToast('PDF HD (sin campos encimados) generado.');
+    } catch (err) {
+      console.error(err);
+      showToast('No se pudo generar el PDF.');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const nudgeSelected = (dx: number, dy: number, dSize = 0) => {
+    const cur: LayoutOffsetItem = (liveOffsets as any)[selectedField] || { x: 0, y: 0, fontSize: 14 };
+    const isImg = /logo|photo|qr|seal/i.test(selectedField);
+    const nextItem: LayoutOffsetItem = {
+      ...cur,
+      x: (cur.x || 0) + dx,
+      y: (cur.y || 0) + dy,
+    };
+    if (dSize !== 0) {
+      if (isImg) {
+        const nextW = Math.max(40, Math.min(340, (cur.width || 110) + dSize * 6));
+        nextItem.width = nextW;
+        nextItem.height = nextW;
+      } else {
+        nextItem.fontSize = Math.max(8, Math.min(64, (cur.fontSize || 14) + dSize));
+      }
+    }
+    const next = { ...liveOffsets, [selectedField]: nextItem };
+    commitOffsets(next);
+  };
+
+  const toggleSelectedHidden = () => {
+    const cur: LayoutOffsetItem = (liveOffsets as any)[selectedField] || { x: 0, y: 0, fontSize: 14 };
+    const next = {
+      ...liveOffsets,
+      [selectedField]: { ...cur, hidden: !cur.hidden },
+    };
+    commitOffsets(next);
+  };
+
+  const selectedItem: LayoutOffsetItem = (liveOffsets as any)[selectedField] || { x: 0, y: 0, fontSize: 14 };
+  const selectedMeta = FIELD_CATALOG.find((f) => f.key === selectedField);
+  const currentPalette = TIER_THEMES[effectiveTier];
+
+  const certDims = getCertArtboardDims(localOrientation);
+  const permDims = getCertArtboardDims('vertical');
 
   return (
-    <div className="space-y-6 select-none">
-      {/* ========================================================================= */}
-      {/* 1. TOP HEADER & MAIN ACTION TOOLBAR                                      */}
-      {/* ========================================================================= */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-[#090909] border border-[#D4AF37]/40 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-[#FFE885]" />
-            <h3 className="text-base sm:text-lg font-black font-serif text-white uppercase tracking-wider">
-              Diseñador Visual del Registro Canino
+    <div className="space-y-6">
+      {/* HEADER BAR */}
+      <div className="rounded-3xl bg-white border border-slate-200 p-5 sm:p-6 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2 text-amber-600 text-xs font-black uppercase tracking-widest mb-1">
+              <Crown className="w-4 h-4" /> Estudio Maestro de Formatos por Raza y Nivel
+            </div>
+            <h3 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+              Editor Visual INBR (Certificados, Genogramas, Credenciales PVC y Permanente)
             </h3>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              Personaliza los fondos metálicos (Oro, Plata, Bronce), sube plantillas exclusivas para cada raza y mueve cualquier campo con precisión de 1px.
+            </p>
           </div>
-          <p className="text-xs text-neutral-400 mt-1">
-            Arrastra cualquier texto o logo con el mouse. <strong>Toma de la esquina</strong> para agrandarlo o achicarlo al instante.
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {feedback && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {feedback}
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowMatrixPanel((p) => !p)}
+              className={`px-3.5 py-2 rounded-xl text-xs font-black border flex items-center gap-1.5 transition ${
+                showMatrixPanel
+                  ? 'bg-amber-50 border-amber-300 text-amber-800'
+                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Grid className="w-4 h-4" />
+              {showMatrixPanel ? 'Ocultar Matriz 15 Fondos' : 'Ver Matriz de Fondos'}
+            </button>
+
+            {onSaveToSupabase && (
+              <button
+                type="button"
+                disabled={isSavingRemote}
+                onClick={async () => {
+                  setIsSavingRemote(true);
+                  try {
+                    await onSaveToSupabase();
+                    showToast('Plantillas y coordenadas guardadas en Supabase.');
+                  } finally {
+                    setIsSavingRemote(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+              >
+                {isSavingRemote ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4 text-amber-400" />}
+                Guardar Todo
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Action Buttons: Acomodar Todo Oficial, Capa Transparente, Descargar PNG, Descargar PDF, Recuperar Logo, etc. */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* BOTÓN: ✦ Acomodar Todo Oficial */}
-          <button
-            type="button"
-            onClick={handleAccommodateCertificate}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black text-black bg-gradient-to-r from-[#D4AF37] via-[#FFE885] to-[#D4AF37] hover:brightness-110 hover:scale-105 active:scale-95 transition-all shadow-md cursor-pointer"
-            title="Acomodar automáticamente todos los textos, logos y sellos con la tipografía oficial (Pinyon Script, Great Vibes, Montserrat) y colores dorados"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-black" />
-            <span>✦ Acomodar Todo Oficial</span>
-          </button>
+        {/* CONTROL STRIP: DOG, BREED, TIER */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-100">
+          {/* 1. EJEMPLAR PREVIEW */}
+          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <label className="block text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1.5">
+              Ejemplar de Prueba
+            </label>
+            <div className="flex gap-2">
+              <select
+                value={currentDog.regNumber}
+                onChange={(e) => setSelectedDogReg(e.target.value)}
+                className="flex-1 bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800"
+              >
+                {availableDogs.map((d) => (
+                  <option key={d.regNumber} value={d.regNumber}>
+                    {d.name} ({d.regNumber} — {d.breed})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedDogReg(SASHA_SPECIMEN_PRESET.regNumber);
+                  setSelectedTierMode('ORO');
+                  showToast('Ejemplar SASHA (B10343) cargado.');
+                }}
+                className="px-2.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-black whitespace-nowrap"
+                title="Cargar ejemplo oficial SASHA (B10343)"
+              >
+                SASHA
+              </button>
+            </div>
+          </div>
 
-          {/* BOTÓN: 👁 Modo Capa Transparente (Fondo Transparente para Plantilla) */}
-          <button
-            type="button"
-            onClick={() => {
-              setIsTransparentLayer((prev) => !prev);
-              setFeedback(!isTransparentLayer ? '✓ Modo Capa Transparente activado (Fondo invisible para sobreponer en plantilla pre-impresa).' : 'Modo vista normal con fondo activado.');
-              setTimeout(() => setFeedback(null), 3000);
-            }}
-            className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all shadow cursor-pointer ${
-              isTransparentLayer
-                ? 'bg-emerald-500 text-black font-black border border-emerald-300 ring-2 ring-emerald-400'
-                : 'bg-neutral-900 border border-neutral-700 text-neutral-300 hover:text-white hover:border-[#D4AF37]'
-            }`}
-            title="Activa o desactiva el fondo transparente para imprimir solo los datos y sellos sobre papel o plantilla pre-impresa"
-          >
-            {isTransparentLayer ? <EyeOff className="w-3.5 h-3.5 text-black" /> : <Eye className="w-3.5 h-3.5 text-[#FFE885]" />}
-            <span>{isTransparentLayer ? 'Capa Transparente: ACTIVA' : 'Fondo Transparente'}</span>
-          </button>
+          {/* 2. RAZA TARGET */}
+          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                Configurar Para Raza
+              </label>
+              {selectedBreedKey !== 'GLOBAL' && (
+                <button
+                  type="button"
+                  onClick={handleCopyGlobalToBreed}
+                  className="text-[10px] font-bold text-amber-700 hover:text-amber-800 flex items-center gap-1"
+                >
+                  <Copy className="w-3 h-3" /> Copiar Global
+                </button>
+              )}
+            </div>
+            <select
+              value={selectedBreedKey}
+              onChange={(e) => setSelectedBreedKey(e.target.value)}
+              className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800"
+            >
+              <option value="GLOBAL">🌐 Global (Aplica a todas las razas sin plantilla propia)</option>
+              {breedOptions.map((opt) => {
+                const hasCustom = Boolean(
+                  breedTemplates?.[opt.key]?.offsets ||
+                    (breedTemplates?.[opt.key]?.backgrounds &&
+                      Object.keys(breedTemplates[opt.key].backgrounds || {}).length > 0)
+                );
+                return (
+                  <option key={opt.key} value={opt.key}>
+                    {hasCustom ? '★ ' : ''}{opt.label}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
 
-          {/* BOTÓN: Descargar PNG Transparente */}
-          <button
-            type="button"
-            onClick={handleExportTransparentPng}
-            disabled={isExportingPdf}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1A1408] border border-[#D4AF37] hover:bg-[#2B200E] active:scale-95 transition-all shadow cursor-pointer"
-            title="Descargar capa de datos en PNG transparente en alta resolución (300 DPI) para imprenta o Photoshop/Illustrator"
-          >
-            <FileDown className="w-3.5 h-3.5 text-[#FFE885]" />
-            <span>PNG Transparente</span>
-          </button>
-
-          {/* BOTÓN: Descargar PDF */}
-          <button
-            type="button"
-            onClick={handleExportDesignerPdf}
-            disabled={isExportingPdf}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all shadow-lg cursor-pointer"
-            title="Descargar este documento en PDF de alta resolución con tus ajustes exactos"
-          >
-            {isExportingPdf ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Generando...</span>
-              </>
-            ) : (
-              <>
-                <FileDown className="w-3.5 h-3.5" />
-                <span>Descargar PDF</span>
-              </>
-            )}
-          </button>
-
-          {/* BOTÓN: 🎯 Recuperar / Centrar Logo */}
-          <button
-            type="button"
-            onClick={handleRecoverLogo}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-neutral-300 bg-neutral-900 border border-neutral-700 hover:text-white hover:border-[#D4AF37] transition-all"
-            title="Si el logo se movió o desapareció, haz clic aquí para regresarlo al frente"
-          >
-            <Crosshair className="w-3.5 h-3.5 text-[#FFE885]" />
-            <span>Logo</span>
-          </button>
-
-          {/* BOTÓN: + Agregar Texto */}
-          <button
-            type="button"
-            onClick={handleAddCustomText}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-neutral-200 bg-neutral-900 border border-neutral-700 hover:text-white hover:border-[#D4AF37] transition-all"
-            title="Agregar una nueva caja de texto personalizada"
-          >
-            <Plus className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>+ Texto</span>
-          </button>
-
-          {/* BOTÓN: Restablecer de Fábrica */}
-          <button
-            type="button"
-            onClick={handleResetToDefault}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-neutral-400 bg-neutral-900 border border-neutral-800 hover:text-white hover:border-neutral-700 transition-all"
-            title="Restablecer todas las posiciones originales"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Restablecer</span>
-          </button>
+          {/* 3. NIVEL (ORO / PLATA / BRONCE) */}
+          <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200">
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-[10px] font-black uppercase tracking-wider text-slate-500">
+                Nivel y Fondo Automático
+              </label>
+              <span
+                className="text-[10px] font-black uppercase px-2 py-0.5 rounded"
+                style={{
+                  backgroundColor: currentPalette.cardBg,
+                  color: currentPalette.inkPrimary,
+                  border: `1px solid ${currentPalette.borderOuter}`,
+                }}
+              >
+                Activo: {effectiveTier}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSelectedTierMode('AUTO')}
+                className={`py-1.5 rounded-lg text-[11px] font-black border transition ${
+                  selectedTierMode === 'AUTO'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-200'
+                }`}
+              >
+                AUTO
+              </button>
+              {TIER_LIST.map((t) => {
+                const pal = TIER_THEMES[t];
+                const active = selectedTierMode === t || (selectedTierMode === 'AUTO' && effectiveTier === t);
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setSelectedTierMode(t)}
+                    style={{
+                      borderColor: active ? pal.borderOuter : undefined,
+                      background: active
+                        ? `linear-gradient(135deg, ${pal.accentLight}, ${pal.borderInner})`
+                        : undefined,
+                      color: active ? '#111827' : undefined,
+                    }}
+                    className={`py-1.5 rounded-lg text-[11px] font-black border transition ${
+                      active ? 'shadow-sm' : 'bg-white text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {t}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* FEEDBACK BANNER */}
-      {feedback && (
-        <div className="p-3 rounded-xl bg-[#20180B] border border-[#D4AF37] text-xs font-mono text-[#FFE885] flex items-center justify-between shadow-lg animate-pulse">
-          <span>{feedback}</span>
-          <button onClick={() => setFeedback(null)} className="text-neutral-400 hover:text-white">✕</button>
+      {/* MATRIZ VISUAL DE LOS 15 FORMATOS DE FONDO (3 NIVELES x 5 DOCUMENTOS) */}
+      {showMatrixPanel && (
+        <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                <Layers className="w-4 h-4 text-amber-600" />
+                Matriz Completa de Fondos — {selectedBreedLabel}
+              </h4>
+              <p className="text-xs text-slate-500">
+                Cada nivel (Oro, Plata, Bronce) cambia su fondo metálico automáticamente o usa la plantilla personalizada que subas aquí.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer">
+              <ImageIcon className="w-3.5 h-3.5 text-amber-600" />
+              {uploadingTarget === 'logo' ? 'Subiendo Logo...' : 'Cambiar Logo INBR'}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleUploadCustomLogo(file);
+                }}
+              />
+            </label>
+          </div>
+
+          <div className="space-y-3">
+            {TIER_LIST.map((tier) => {
+              const pal = TIER_THEMES[tier];
+              return (
+                <div
+                  key={tier}
+                  className="rounded-2xl border p-3"
+                  style={{ borderColor: pal.borderInner, backgroundColor: '#FAFAFA' }}
+                >
+                  <div className="flex items-center justify-between mb-2.5">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border"
+                        style={{
+                          background: `linear-gradient(135deg, ${pal.accentLight}, ${pal.borderInner})`,
+                          borderColor: pal.borderOuter,
+                        }}
+                      />
+                      <span className="text-xs font-black uppercase tracking-wider text-slate-800">
+                        Nivel {tier} ({tier === 'ORO' ? 'Dorado' : tier === 'PLATA' ? 'Plateado' : 'Cobrizo / Bronce'})
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                    {FORMAT_CARDS.map((fmt) => {
+                      const slot = getBackgroundForSlot(selectedBreedKey, tier, fmt.kind);
+                      const tag = `${selectedBreedKey}-${tier}-${fmt.kind}`;
+                      const isUploadingThis = uploadingTarget === tag;
+                      const isCurrentlyFocused =
+                        effectiveTier === tier &&
+                        (viewMode === fmt.kind || (viewMode === 'both' && (fmt.kind === 'front' || fmt.kind === 'back')));
+
+                      return (
+                        <div
+                          key={fmt.kind}
+                          className={`rounded-xl border p-2 flex flex-col justify-between gap-2 bg-white transition ${
+                            isCurrentlyFocused ? 'ring-2 ring-amber-500 border-amber-400' : 'border-slate-200'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedTierMode(tier);
+                              setViewMode(fmt.kind);
+                            }}
+                            className="text-left group"
+                          >
+                            <div
+                              className="h-16 rounded-lg border overflow-hidden relative flex items-center justify-center mb-1.5"
+                              style={{
+                                borderColor: pal.borderInner,
+                                background: slot.url
+                                  ? '#FFFFFF'
+                                  : `linear-gradient(135deg, ${pal.paperBgStart}, ${pal.paperBgEnd})`,
+                              }}
+                            >
+                              {slot.url ? (
+                                <img
+                                  src={slot.url}
+                                  alt={fmt.label}
+                                  className="w-full h-full object-cover group-hover:scale-105 transition"
+                                />
+                              ) : (
+                                <span
+                                  className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded"
+                                  style={{ color: pal.inkPrimary, border: `1px dashed ${pal.borderOuter}` }}
+                                >
+                                  Auto {tier}
+                                </span>
+                              )}
+                              {slot.source === 'breed' && (
+                                <span className="absolute top-1 right-1 bg-amber-500 text-slate-950 text-[8px] font-black px-1.5 py-0.5 rounded">
+                                  RAZA
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] font-black text-slate-800 truncate">{fmt.shortLabel}</p>
+                            <p className="text-[9px] text-slate-500 truncate">
+                              {slot.source === 'breed'
+                                ? 'Fondo de esta raza'
+                                : slot.source === 'global'
+                                ? 'Heredado de Global'
+                                : `Vector ${tier}`}
+                            </p>
+                          </button>
+
+                          <div className="flex items-center gap-1 pt-1 border-t border-slate-100">
+                            <label className="flex-1 text-center py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold cursor-pointer truncate px-1.5">
+                              {isUploadingThis ? 'Subiendo...' : 'Subir'}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleUploadFormatBackground(f, tier, fmt.kind);
+                                }}
+                              />
+                            </label>
+                            {slot.url && (
+                              <button
+                                type="button"
+                                onClick={() => handleClearFormatBackground(tier, fmt.kind)}
+                                title="Restaurar fondo automático"
+                                className="p-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* ========================================================================= */}
-      {/* 2. BARRA DE HERRAMIENTAS: PESTAÑAS, ORIENTACIÓN, TAMAÑO DE HOJA Y FONDOS   */}
-      {/* ========================================================================= */}
-      <div className="p-3 sm:p-4 rounded-2xl bg-[#090909] border border-neutral-800 flex flex-wrap items-center justify-between gap-3">
-        {/* Selector de Documento */}
-        <div className="flex items-center bg-black border border-neutral-800 rounded-xl p-1 gap-1">
-          <button
-            type="button"
-            onClick={() => setDocMode('certificate_front')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              docMode === 'certificate_front'
-                ? 'bg-gold-gradient text-black font-black shadow'
-                : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Award className="w-3.5 h-3.5" />
-            <span>1. Pedigrí Frente</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDocMode('certificate_back')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              docMode === 'certificate_back'
-                ? 'bg-gold-gradient text-black font-black shadow'
-                : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>2. Reverso (Genograma 4G)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDocMode('pvc')}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-              docMode === 'pvc'
-                ? 'bg-gold-gradient text-black font-black shadow'
-                : 'text-neutral-400 hover:text-white'
-            }`}
-          >
-            <CreditCard className="w-3.5 h-3.5" />
-            <span>3. Credencial PVC</span>
-          </button>
+      {/* TOOLBAR: FORMAT TABS + OPTIONS + EXPORT */}
+      <div className="rounded-2xl bg-slate-900 text-white p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { id: 'front', label: 'Frente', icon: Award },
+              { id: 'back', label: 'Reverso (Genograma)', icon: Sparkles },
+              { id: 'both', label: 'Doble Cara', icon: Layers },
+              { id: 'pvc', label: 'Credencial PVC', icon: CreditCard },
+              { id: 'litter', label: 'Camada', icon: BookOpen },
+              { id: 'permanente', label: 'Aplicación Permanente', icon: FileCheck2 },
+            ] as const
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = viewMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setViewMode(tab.id)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition ${
+                  active
+                    ? 'bg-amber-500 text-slate-950 shadow'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
 
-        {/* SELECTOR DE ORIENTACIÓN VERTICAL / HORIZONTAL */}
-        {docMode !== 'pvc' && (
-          <div className="flex items-center gap-2">
-            <div className="flex items-center bg-black border border-[#D4AF37]/60 rounded-xl p-1 gap-1 shadow">
-              <button
-                type="button"
-                onClick={() => handleSetOrientation('vertical')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                  localOrientation === 'vertical'
-                    ? 'bg-gold-gradient text-black font-black shadow'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-                title="Orientación Vertical (Carta / A4)"
-              >
-                Vertical
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSetOrientation('horizontal')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                  localOrientation === 'horizontal'
-                    ? 'bg-gold-gradient text-black font-black shadow'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-                title="Orientación Horizontal"
-              >
-                Horizontal
-              </button>
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsEditMode((p) => !p)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition ${
+              isEditMode
+                ? 'bg-sky-500 text-white'
+                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+            }`}
+          >
+            <Move className="w-3.5 h-3.5" />
+            {isEditMode ? 'Edición Activa' : 'Solo Vista'}
+          </button>
 
-            {/* SELECTOR DE TAMAÑO DE HOJA: CARTA (LETTER) vs A4 */}
-            <div className="flex items-center bg-black border border-neutral-800 rounded-xl p-1 gap-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setPaperSize('letter');
-                  setFeedback('Tamaño de hoja: Carta (Letter 8.5 x 11 in)');
-                  setTimeout(() => setFeedback(null), 2000);
-                }}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                  paperSize === 'letter'
-                    ? 'bg-[#D4AF37] text-black font-black shadow'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-                title="Tamaño Carta (Letter: 216 x 279 mm)"
-              >
-                Carta (Letter)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPaperSize('a4');
-                  setFeedback('Tamaño de hoja: A4 (210 x 297 mm)');
-                  setTimeout(() => setFeedback(null), 2000);
-                }}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                  paperSize === 'a4'
-                    ? 'bg-[#D4AF37] text-black font-black shadow'
-                    : 'text-neutral-400 hover:text-white'
-                }`}
-                title="Tamaño Estándar Internacional A4"
-              >
-                A4
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* CONTROLES DE FONDO Y LOGO */}
-        <div className="flex items-center gap-2">
-          {/* Subir Logo Oficial */}
-          <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-700 text-xs text-neutral-300 hover:text-white hover:border-[#D4AF37] cursor-pointer transition-all">
-            <UploadCloud className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>{isUploadingLogo ? 'Subiendo...' : 'Subir Logo'}</span>
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files && e.target.files[0]) {
-                  handleUploadLogo(e.target.files[0]);
-                }
-              }}
-            />
-          </label>
-
-          {/* Subir Fondo */}
-          <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-900 border border-neutral-700 text-xs text-neutral-300 hover:text-white hover:border-[#D4AF37] cursor-pointer transition-all">
-            <Palette className="w-3.5 h-3.5 text-[#FFE885]" />
-            <span>{isUploadingBackground ? 'Subiendo...' : 'Cargar Fondo'}</span>
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files && e.target.files[0]) {
-                  handleUploadBackground(e.target.files[0]);
-                }
-              }}
-            />
-          </label>
-
-          {/* Quitar Fondo si existe */}
-          {activeBackgroundUrl !== '' && (
+          {(viewMode === 'front' || viewMode === 'back' || viewMode === 'both' || viewMode === 'litter') && (
             <button
               type="button"
               onClick={() => {
-                if (docMode === 'pvc') onPvcBackgroundChange('');
-                else if (docMode === 'certificate_back' && onCertBackBackgroundChange) onCertBackBackgroundChange('');
-                else onCertBackgroundChange('');
-                setFeedback('Fondo eliminado.');
-                setTimeout(() => setFeedback(null), 2000);
+                const next = localOrientation === 'horizontal' ? 'vertical' : 'horizontal';
+                setLocalOrientation(next);
+                onOrientationChange?.(next);
               }}
-              className="p-1.5 rounded-xl bg-neutral-900 border border-neutral-800 text-rose-400 hover:text-white"
-              title="Quitar fondo personalizado"
+              className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              {localOrientation === 'horizontal' ? 'Horizontal' : 'Vertical'}
             </button>
           )}
 
-          {/* Selector de perro muestra */}
-          <select
-            value={selectedDogIndex}
-            onChange={(e) => setSelectedDogIndex(Number(e.target.value))}
-            className="px-2.5 py-1.5 rounded-xl bg-black border border-neutral-800 text-white font-mono text-xs focus:outline-none focus:border-[#D4AF37]"
+          {(viewMode === 'back' || viewMode === 'both') && (
+            <button
+              type="button"
+              onClick={() => setForceShow4G((p) => !p)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+                forceShow4G ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-300'
+              }`}
+            >
+              {forceShow4G ? '4 Gen' : '3 Gen'}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !isTransparentLayer;
+              setIsTransparentLayer(next);
+              onCleanBackgroundModeChange?.(next);
+            }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+              isTransparentLayer ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+            }`}
+            title="Oculta el fondo para imprimir solo los datos sobre papel pre-impreso"
           >
-            {sampleDogs.slice(0, 15).map((d, i) => (
-              <option key={d.regNumber} value={i}>
-                Ejemplar: {d.name} ({d.regNumber})
-              </option>
-            ))}
+            {isTransparentLayer ? 'Solo Datos' : 'Con Fondo'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onShowPhotoChange?.(!showPhoto)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold ${
+              showPhoto ? 'bg-amber-400 text-slate-950' : 'bg-slate-800 text-slate-300'
+            }`}
+          >
+            {showPhoto ? 'Con Foto' : 'Sin Foto'}
+          </button>
+
+          <select
+            value={paperSize}
+            onChange={(e) => setPaperSize(e.target.value as 'letter' | 'a4')}
+            className="bg-slate-800 text-slate-200 rounded-xl px-2.5 py-1.5 text-xs font-bold border border-slate-700"
+          >
+            <option value="letter">Carta</option>
+            <option value="a4">A4</option>
           </select>
+
+          <button
+            type="button"
+            disabled={isExporting}
+            onClick={handleExportPng}
+            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-50"
+          >
+            <FileDown className="w-3.5 h-3.5 text-sky-400" />
+            PNG
+          </button>
+
+          <button
+            type="button"
+            disabled={isExporting}
+            onClick={handleExportPdf}
+            className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center gap-1.5 disabled:opacity-50"
+          >
+            {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
+            PDF 300 DPI
+          </button>
         </div>
       </div>
 
-      {/* ========================================================================= */}
-      {/* 3. LIENZO WYSIWYG INTERACTIVO                                            */}
-      {/* ========================================================================= */}
-      <div 
-        className="p-3 sm:p-6 bg-[#040404] rounded-3xl border-2 border-neutral-800 flex flex-col items-center justify-center overflow-x-auto relative select-none"
-        onClick={() => setSelectedField('')}
-      >
-        <div className="text-center mb-3 text-[11px] font-mono text-[#D4AF37] flex items-center gap-2">
-          <Move className="w-3.5 h-3.5" />
-          <span>Arrastra cualquier texto o logo con el ratón. Para cambiar su tamaño, arrastra el círculo de su esquina derecha.</span>
+      {/* MAIN STUDIO: INSPECTOR + SCALED ARTBOARD */}
+      <div className="flex flex-col xl:flex-row gap-5 items-start">
+        {/* LEFT INSPECTOR SIDEBAR */}
+        <div className="w-full xl:w-[310px] shrink-0 rounded-3xl bg-white border border-slate-200 p-4 shadow-sm space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2">
+              <Crosshair className="w-4 h-4 text-sky-600" />
+              <h4 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                Control de Campo
+              </h4>
+            </div>
+            <span className="text-[10px] font-bold text-slate-400">{selectedBreedLabel}</span>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-sky-50 border border-sky-200 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-sky-900">
+                {selectedMeta?.label || selectedField}
+              </span>
+              <button
+                type="button"
+                onClick={toggleSelectedHidden}
+                className="text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-sky-200 text-sky-800 flex items-center gap-1"
+              >
+                {selectedItem.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                {selectedItem.hidden ? 'Oculto' : 'Visible'}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[11px]">
+              <div className="bg-white rounded-lg p-1.5 border border-sky-100">
+                <div className="text-[9px] text-slate-400">X</div>
+                <div className="font-bold text-slate-800">{selectedItem.x || 0}px</div>
+              </div>
+              <div className="bg-white rounded-lg p-1.5 border border-sky-100">
+                <div className="text-[9px] text-slate-400">Y</div>
+                <div className="font-bold text-slate-800">{selectedItem.y || 0}px</div>
+              </div>
+              <div className="bg-white rounded-lg p-1.5 border border-sky-100">
+                <div className="text-[9px] text-slate-400">
+                  {selectedMeta?.isImage ? 'ANCHO' : 'FUENTE'}
+                </div>
+                <div className="font-bold text-slate-800">
+                  {selectedMeta?.isImage ? `${selectedItem.width || 110}px` : `${selectedItem.fontSize || 14}px`}
+                </div>
+              </div>
+            </div>
+
+            {/* D-PAD */}
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <div className="grid grid-cols-3 gap-1">
+                <div />
+                <button
+                  type="button"
+                  onClick={() => nudgeSelected(0, -3)}
+                  className="p-2 rounded-lg bg-white hover:bg-sky-100 border border-sky-200"
+                  title="Subir 3px"
+                >
+                  <ArrowUp className="w-3.5 h-3.5 text-slate-700" />
+                </button>
+                <div />
+                <button
+                  type="button"
+                  onClick={() => nudgeSelected(-3, 0)}
+                  className="p-2 rounded-lg bg-white hover:bg-sky-100 border border-sky-200"
+                  title="Izquierda 3px"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 text-slate-700" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitOffsets({
+                      ...liveOffsets,
+                      [selectedField]: { ...selectedItem, x: 0, y: 0 },
+                    })
+                  }
+                  className="p-2 rounded-lg bg-white hover:bg-amber-100 border border-sky-200 text-[9px] font-black text-amber-700"
+                  title="Centrar (0,0)"
+                >
+                  0,0
+                </button>
+                <button
+                  type="button"
+                  onClick={() => nudgeSelected(3, 0)}
+                  className="p-2 rounded-lg bg-white hover:bg-sky-100 border border-sky-200"
+                  title="Derecha 3px"
+                >
+                  <ArrowRight className="w-3.5 h-3.5 text-slate-700" />
+                </button>
+                <div />
+                <button
+                  type="button"
+                  onClick={() => nudgeSelected(0, 3)}
+                  className="p-2 rounded-lg bg-white hover:bg-sky-100 border border-sky-200"
+                  title="Bajar 3px"
+                >
+                  <ArrowDown className="w-3.5 h-3.5 text-slate-700" />
+                </button>
+                <div />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => nudgeSelected(0, 0, 1)}
+                  className="px-3 py-1.5 rounded-lg bg-white hover:bg-sky-100 border border-sky-200 text-xs font-black text-slate-800"
+                >
+                  A+ Más Grande
+                </button>
+                <button
+                  type="button"
+                  onClick={() => nudgeSelected(0, 0, -1)}
+                  className="px-3 py-1.5 rounded-lg bg-white hover:bg-sky-100 border border-sky-200 text-xs font-black text-slate-800"
+                >
+                  A- Más Chico
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* QUICK FIELD PICKER */}
+          <div>
+            <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-slate-500 mb-2">
+              <SlidersHorizontal className="w-3 h-3" /> Seleccionar Campo
+            </div>
+            <div className="max-h-60 overflow-y-auto space-y-1 pr-1">
+              {FIELD_CATALOG.filter((f) => {
+                if (viewMode === 'front') return f.group === 'front';
+                if (viewMode === 'back') return f.group === 'back';
+                if (viewMode === 'pvc') return f.group === 'pvc';
+                if (viewMode === 'both') return f.group === 'front' || f.group === 'back';
+                return f.group === 'front';
+              }).map((f) => {
+                const isSel = selectedField === f.key;
+                const item = (liveOffsets as any)[f.key];
+                return (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setSelectedField(f.key)}
+                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                      isSel
+                        ? 'bg-slate-900 text-white'
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    <span className="truncate">{f.label}</span>
+                    <span className={`font-mono text-[10px] ${isSel ? 'text-amber-400' : 'text-slate-400'}`}>
+                      {item?.x || 0},{item?.y || 0}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* INLINE RESET CONFIRM (NO window.confirm) */}
+          <div className="pt-2 border-t border-slate-100">
+            {!showResetConfirm ? (
+              <button
+                type="button"
+                onClick={() => setShowResetConfirm(true)}
+                className="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-black flex items-center justify-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Restaurar Coordenadas Default
+              </button>
+            ) : (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 space-y-2">
+                <p className="text-[11px] font-bold text-rose-900 text-center">
+                  ¿Restaurar posiciones de {selectedBreedLabel}?
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResetBreedOffsets}
+                    className="flex-1 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-black"
+                  >
+                    Confirmar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowResetConfirm(false)}
+                    className="flex-1 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-bold"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* ===================================================================== */}
-        {/* A. LIENZO DEL CERTIFICADO FRENTE                                     */}
-        {/* ===================================================================== */}
-        {docMode === 'certificate_front' && (
-          <div
-            id="designer-certificate-canvas"
-            className={`text-black relative shadow-2xl overflow-hidden flex transition-all select-none ${
-              isTransparentLayer
-                ? 'bg-transparent border-2 border-dashed border-[#D4AF37]/50'
-                : 'bg-[#FCFAF5] border-4 border-[#D4AF37] rounded-2xl'
-            } ${
-              localOrientation === 'horizontal'
-                ? paperSize === 'letter'
-                  ? 'w-full max-w-[1100px] min-h-[720px] aspect-[11/8.5] flex-row'
-                  : 'w-full max-w-[1100px] min-h-[720px] aspect-[297/210] flex-row'
-                : paperSize === 'letter'
-                  ? 'w-full max-w-[780px] min-h-[1050px] aspect-[8.5/11] flex-col justify-between p-6 sm:p-10'
-                  : 'w-full max-w-[780px] min-h-[1050px] aspect-[210/297] flex-col justify-between p-6 sm:p-10'
-            }`}
-            style={{
-              backgroundImage: (!isTransparentLayer && certBackgroundUrl) ? `url(${certBackgroundUrl})` : undefined,
-              backgroundSize: '100% 100%',
-              backgroundPosition: 'center',
-            }}
-          >
-            {/* Watermark in full preview mode when no custom background */}
-            {!isTransparentLayer && !certBackgroundUrl && (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.05] pl-32">
-                <img src={customLogoUrl} alt="Watermark" className="w-[500px] h-[500px] object-contain rounded-full" />
-              </div>
-            )}
-
-            {/* Corner Decorative Ornaments (En modo no transparente) */}
-            {!isTransparentLayer && (
-              <>
-                <div className="absolute top-3 left-3 w-8 h-8 border-t-2 border-l-2 border-[#D4AF37] pointer-events-none z-20" />
-                <div className="absolute top-3 right-3 w-8 h-8 border-t-2 border-r-2 border-[#D4AF37] pointer-events-none z-20" />
-                <div className="absolute bottom-3 left-3 w-8 h-8 border-b-2 border-l-2 border-[#D4AF37] pointer-events-none z-20" />
-                <div className="absolute bottom-3 right-3 w-8 h-8 border-b-2 border-r-2 border-[#D4AF37] pointer-events-none z-20" />
-              </>
-            )}
-
-            {/* ================================================================= */}
-            {/* DISEÑO A: ORIENTACIÓN HORIZONTAL (Formato Oficial Asimétrico)      */}
-            {/* ================================================================= */}
-            {localOrientation === 'horizontal' ? (
-              <>
-                {/* 1. SECCIÓN IZQUIERDA: Área oscura / Columna de Identidad Principal */}
-                <div className={`w-[34%] min-w-[260px] max-w-[340px] flex flex-col justify-between p-6 sm:p-8 shrink-0 relative z-10 ${
-                  isTransparentLayer
-                    ? 'bg-transparent border-r-2 border-dashed border-[#D4AF37]/30 text-white'
-                    : 'bg-[#0B0B0B] text-white border-r-2 border-[#D4AF37] shadow-xl'
-                }`}>
-                  {/* LOGOTIPO INBR: Esquina superior izquierda */}
-                  <div className="flex flex-col items-start">
-                    {renderInteractiveElement(
-                      'logoOffset',
-                      'Logotipo INBR',
-                      <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full border-2 border-[#D4AF37] p-1 shadow-[0_0_20px_rgba(212,175,55,0.4)] bg-black overflow-hidden flex items-center justify-center">
-                        <img src={customLogoUrl} alt="Logo Oficial INBR" className="w-full h-full object-cover rounded-full" />
-                      </div>,
-                      { isImage: true, defaultWidth: 104, className: 'mb-2' }
-                    )}
-                  </div>
-
-                  {/* IDENTIFICACIÓN CANINA (Sans-Serif Bold gran tamaño) */}
-                  <div className="my-auto py-4 space-y-3 text-left">
-                    {/* NOMBRE DEL PERRO / NOMBRE PRINCIPAL */}
-                    {renderInteractiveElement(
-                      'dogNameOffset',
-                      'Nombre Principal',
-                      <div>
-                        <span 
-                          className="text-[9px] uppercase font-bold text-[#D4AF37] font-mono tracking-widest block"
-                          style={{ fontFamily: "'Montserrat', sans-serif" }}
-                        >
-                          NOMBRE / NAME:
-                        </span>
-                        <h1 
-                          className="font-black text-[#FFE885] tracking-tight uppercase leading-none drop-shadow-md break-words"
-                          style={{ 
-                            fontFamily: "'Montserrat', Arial, sans-serif",
-                            fontSize: `${liveOffsets.dogNameOffset?.fontSize || 32}px` 
-                          }}
-                        >
-                          {valOrXXX(activeDog.name)}
-                        </h1>
-                      </div>
-                    )}
-
-                    {/* REGISTRO No. / REGISTRY NUM. */}
-                    {renderInteractiveElement(
-                      'regNumberOffset',
-                      'N° Registro',
-                      <div>
-                        <span className="text-[8.5px] uppercase font-bold text-neutral-400 font-mono tracking-wider block">
-                          REGISTRO No. / REGISTRY NUM.:
-                        </span>
-                        <strong 
-                          className="text-[#D4AF37] font-mono font-black text-sm sm:text-base leading-none block tracking-wider"
-                          style={{ fontSize: `${liveOffsets.regNumberOffset?.fontSize || 14}px` }}
-                        >
-                          {valOrXXX(activeDog.regNumber)}
-                        </strong>
-                      </div>
-                    )}
-
-                    {/* CHIP No. */}
-                    {renderInteractiveElement(
-                      'microchipOffset',
-                      'N° Microchip',
-                      <div>
-                        <span className="text-[8.5px] uppercase font-bold text-neutral-400 font-mono tracking-wider block">
-                          CHIP No. / MICROCHIP ISO:
-                        </span>
-                        <span 
-                          className="text-neutral-200 font-mono font-bold text-xs leading-none block tracking-wide"
-                          style={{ fontSize: `${liveOffsets.microchipOffset?.fontSize || 12}px` }}
-                        >
-                          {valOrXXX(activeDog.microchip)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* FIRMA DEL PRESIDENTE: Esquina inferior izquierda */}
-                  <div className="pt-3 border-t border-neutral-700/60 text-left relative z-20 shrink-0 mt-auto">
-                    {renderInteractiveElement(
-                      'dateOffset',
-                      'Firma Presidente',
-                      <div>
-                        <div 
-                          className="text-2xl sm:text-3xl text-[#FFE885] select-none leading-none font-bold italic"
-                          style={{ fontFamily: "'Pinyon Script', 'Great Vibes', cursive" }}
-                        >
-                          Jonathan García
-                        </div>
-                        <span 
-                          className="text-[9px] font-sans font-bold uppercase tracking-widest text-neutral-300 block mt-1"
-                          style={{ fontFamily: "'Montserrat', sans-serif" }}
-                        >
-                          Jonathan García / Presidente INBR
-                        </span>
-                        <span className="text-[8px] font-mono text-[#D4AF37] block mt-0.5">
-                          EMISIÓN: {new Date().toLocaleDateString('es-ES', { day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase()}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* 2. SECCIÓN DERECHA / CENTRAL: Área clara / Encabezado y Datos Técnicos */}
-                <div className={`flex-1 flex flex-col justify-between p-6 sm:p-8 relative z-10 ${
-                  isTransparentLayer ? 'bg-transparent text-black' : 'bg-[#FCFAF5] text-black'
-                }`}>
-                  {/* ENCABEZADO SUPERIOR DERECHO */}
-                  <div className="flex items-start justify-between border-b-2 border-[#D4AF37]/50 pb-3">
-                    <div className="text-left">
-                      <span 
-                        className="text-[9px] font-mono text-[#8C6B1F] font-bold tracking-widest uppercase block"
-                        style={{ fontFamily: "'Montserrat', sans-serif" }}
-                      >
-                        CERTIFICADO OFICIAL DE REGISTRO & LINAJE GENÉTICO
-                      </span>
-                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[9px] font-mono font-bold text-[#8C6B1F] mt-1 uppercase">
-                        <Award className="w-3 h-3 text-[#8C6B1F]" />
-                        <span>FOLIO VALIDADO: {valOrXXX(activeDog.regNumber)}</span>
-                      </div>
-                    </div>
-
-                    <div className="text-right">
-                      {renderInteractiveElement(
-                        'headerTitleOffset',
-                        'Título Encabezado',
-                        <div>
-                          <h2 
-                            className="text-2xl sm:text-3xl lg:text-4xl text-[#111111] leading-none select-none font-bold"
-                            style={{ 
-                              fontFamily: "'Pinyon Script', 'Great Vibes', cursive",
-                              fontSize: `${liveOffsets.headerTitleOffset?.fontSize || 32}px`
-                            }}
-                          >
-                            International Breeds Registry
-                          </h2>
-                          <span 
-                            className="text-xs sm:text-sm font-semibold text-[#8C6B1F] tracking-widest italic block mt-1"
-                            style={{ fontFamily: "'Cinzel', Georgia, serif" }}
-                          >
-                            The new era is here
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* CUADRÍCULA DE DATOS TÉCNICOS (Mayúsculas, con valOrXXX) */}
-                  <div className={`my-3 p-4 rounded-xl border border-[#D4AF37]/40 ${
-                    isTransparentLayer ? 'bg-transparent border-dashed' : 'bg-white/80 shadow-sm'
-                  }`}>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-left">
-                      {/* NOMBRE / NAME */}
-                      <div>
-                        <span className="text-[8.5px] uppercase font-bold text-neutral-500 font-mono tracking-wider block">
-                          NOMBRE / NAME:
-                        </span>
-                        <strong className="text-neutral-900 font-mono font-black text-xs sm:text-sm block truncate uppercase">
-                          {valOrXXX(activeDog.name)}
-                        </strong>
-                      </div>
-
-                      {/* RAZA / BREED */}
-                      <div>
-                        {renderInteractiveElement(
-                          'breedOffset',
-                          'Raza / Breed',
-                          <div>
-                            <span className="text-[8.5px] uppercase font-bold text-neutral-500 font-mono tracking-wider block">
-                              RAZA / BREED:
-                            </span>
-                            <strong 
-                              className="text-neutral-900 font-mono font-black text-xs sm:text-sm block truncate uppercase"
-                              style={{ fontSize: `${liveOffsets.breedOffset?.fontSize || 13}px` }}
-                            >
-                              {valOrXXX(activeDog.breed)}
-                            </strong>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* VARIEDAD / VARIETY */}
-                      <div>
-                        <span className="text-[8.5px] uppercase font-bold text-neutral-500 font-mono tracking-wider block">
-                          VARIEDAD / VARIETY:
-                        </span>
-                        <span className="text-neutral-900 font-mono font-bold text-xs sm:text-sm block truncate uppercase">
-                          {valOrXXX(activeDog.variety)}
-                        </span>
-                      </div>
-
-                      {/* SEXO / SEX */}
-                      <div>
-                        {renderInteractiveElement(
-                          'genderOffset',
-                          'Sexo / Sex',
-                          <div>
-                            <span className="text-[8.5px] uppercase font-bold text-neutral-500 font-mono tracking-wider block">
-                              SEXO / SEX:
-                            </span>
-                            <span 
-                              className="text-neutral-900 font-mono font-bold text-xs sm:text-sm block uppercase"
-                              style={{ fontSize: `${liveOffsets.genderOffset?.fontSize || 13}px` }}
-                            >
-                              {valOrXXX(activeDog.gender || (activeDog as any).sex)}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* COLOR / PATTERN */}
-                      <div>
-                        {renderInteractiveElement(
-                          'colorOffset',
-                          'Color / Pattern',
-                          <div>
-                            <span className="text-[8.5px] uppercase font-bold text-neutral-500 font-mono tracking-wider block">
-                              COLOR / PATTERN:
-                            </span>
-                            <span 
-                              className="text-neutral-900 font-mono font-bold text-xs sm:text-sm block truncate uppercase"
-                              style={{ fontSize: `${liveOffsets.colorOffset?.fontSize || 13}px` }}
-                            >
-                              {valOrXXX(activeDog.color)}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* FECHA NAC. / DATE OF BIRTH */}
-                      <div>
-                        {renderInteractiveElement(
-                          'dobOffset',
-                          'Fecha Nac. / DOB',
-                          <div>
-                            <span className="text-[8.5px] uppercase font-bold text-neutral-500 font-mono tracking-wider block">
-                              FECHA NAC. / DATE OF BIRTH:
-                            </span>
-                            <strong 
-                              className="text-neutral-900 font-mono font-bold text-xs sm:text-sm block uppercase"
-                              style={{ fontSize: `${liveOffsets.dobOffset?.fontSize || 13}px` }}
-                            >
-                              {valOrXXX(activeDog.dob)}
-                            </strong>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* PROPIETARIO / OWNER */}
-                      <div>
-                        {renderInteractiveElement(
-                          'ownerOffset',
-                          'Propietario / Owner',
-                          <div>
-                            <span className="text-[8.5px] uppercase font-bold text-neutral-500 font-mono tracking-wider block">
-                              PROPIETARIO / OWNER:
-                            </span>
-                            <strong 
-                              className="text-neutral-900 font-mono font-bold text-xs sm:text-sm block truncate uppercase"
-                              style={{ fontSize: `${liveOffsets.ownerOffset?.fontSize || 13}px` }}
-                            >
-                              {valOrXXX(activeDog.owner)}
-                            </strong>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* CRIADOR / BREEDER */}
-                      <div>
-                        {renderInteractiveElement(
-                          'breederOffset',
-                          'Criador / Breeder',
-                          <div>
-                            <span className="text-[8.5px] uppercase font-bold text-neutral-500 font-mono tracking-wider block">
-                              CRIADOR / BREEDER:
-                            </span>
-                            <span 
-                              className="text-neutral-900 font-mono font-bold text-xs sm:text-sm block truncate uppercase"
-                              style={{ fontSize: `${liveOffsets.breederOffset?.fontSize || 13}px` }}
-                            >
-                              {valOrXXX(activeDog.breeder)}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* PAÍS / COUNTRY */}
-                      <div>
-                        <span className="text-[8.5px] uppercase font-bold text-neutral-500 font-mono tracking-wider block">
-                          PAÍS / COUNTRY:
-                        </span>
-                        <span className="text-neutral-900 font-mono font-bold text-xs sm:text-sm block uppercase">
-                          {valOrXXX(activeDog.country)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* LINAJE DIRECTO: PADRE Y MADRE (GEN 1) */}
-                  <div className={`my-2 p-3 rounded-xl border border-[#D4AF37]/40 ${
-                    isTransparentLayer ? 'bg-transparent border-dashed' : 'bg-white/80 shadow-sm'
-                  }`}>
-                    <div className="text-[8.5px] font-mono font-bold text-[#8C6B1F] uppercase tracking-wider mb-1 flex items-center justify-between">
-                      <span className="flex items-center gap-1">
-                        <Dna className="w-3.5 h-3.5 text-[#8C6B1F]" />
-                        <span>✦ Linaje Directo Certificado / Direct Lineage (Gen 1)</span>
-                      </span>
-                      <span className="text-neutral-500">Trazabilidad Oficial INBR</span>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3 text-left">
-                      {/* PADRE (SIRE) */}
-                      <div className="p-2 rounded bg-neutral-100/70 border border-neutral-200">
-                        {renderInteractiveElement(
-                          'sireOffset',
-                          'Padre (Sire)',
-                          <div>
-                            <span className="text-[8px] uppercase font-bold text-neutral-500 font-mono block">
-                              PADRE / SIRE (GEN 1):
-                            </span>
-                            <strong className="text-black font-mono font-black text-xs block leading-tight truncate uppercase">
-                              {valOrXXX(activeDog.sire)}
-                            </strong>
-                            <span className="text-[#8C6B1F] font-mono text-[9px] font-bold block mt-0.5 uppercase">
-                              REG: {valOrXXX(activeDog.sireReg)}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* MADRE (DAM) */}
-                      <div className="p-2 rounded bg-neutral-100/70 border border-neutral-200">
-                        {renderInteractiveElement(
-                          'damOffset',
-                          'Madre (Dam)',
-                          <div>
-                            <span className="text-[8px] uppercase font-bold text-neutral-500 font-mono block">
-                              MADRE / DAM (GEN 1):
-                            </span>
-                            <strong className="text-black font-mono font-black text-xs block leading-tight truncate uppercase">
-                              {valOrXXX(activeDog.dam)}
-                            </strong>
-                            <span className="text-[#8C6B1F] font-mono text-[9px] font-bold block mt-0.5 uppercase">
-                              REG: {valOrXXX(activeDog.damReg)}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* TEXTOS PERSONALIZADOS AGREGADOS POR EL USUARIO */}
-                  {customTexts.map((ct) => (
-                    <div key={ct.id} className="relative">
-                      {renderInteractiveElement(
-                        ct.id,
-                        'Texto Extra',
-                        <div className="p-1">
-                          {editingCustomTextId === ct.id ? (
-                            <input
-                              type="text"
-                              value={ct.text}
-                              autoFocus
-                              onChange={(e) => {
-                                const newText = e.target.value;
-                                setCustomTexts((prev) =>
-                                  prev.map((item) => (item.id === ct.id ? { ...item, text: newText } : item))
-                                );
-                              }}
-                              onBlur={() => setEditingCustomTextId(null)}
-                              className="bg-white border border-[#D4AF37] px-2 py-0.5 rounded text-sm text-black"
-                            />
-                          ) : (
-                            <span
-                              onDoubleClick={() => setEditingCustomTextId(ct.id)}
-                              style={{ fontSize: `${(liveOffsets as any)[ct.id]?.fontSize || ct.fontSize}px` }}
-                              className="font-bold text-neutral-900 cursor-text"
-                              title="Doble clic para editar texto"
-                            >
-                              {ct.text}
-                            </span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-
-                  {/* PIE DE PÁGINA OFICIAL: QR Y SELLO DORADO */}
-                  <div className="pt-2 border-t-2 border-[#D4AF37]/50 flex items-center justify-between text-neutral-800 gap-2">
-                    {/* CÓDIGO QR OFICIAL */}
-                    <div className="flex items-center gap-2">
-                      {renderInteractiveElement(
-                        'qrOffset',
-                        'Código QR',
-                        <div className="p-1 flex items-center gap-2">
-                          <PedigreeQrBadge
-                            dog={activeDog as any}
-                            size="sm"
-                            label="Verificación"
-                            showSubtitle={false}
-                          />
-                          <div className="text-left font-mono leading-none">
-                            <span className="text-[7.5px] font-bold text-neutral-500 uppercase block">Verificación Digital</span>
-                            <strong className="text-[8.5px] font-mono font-bold text-[#8C6B1F] block mt-0.5 uppercase">
-                              OFICIAL INBR
-                            </strong>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* SELLO OFICIAL DORADO */}
-                    <div>
-                      {renderInteractiveElement(
-                        'sealOffset',
-                        'Sello Oficial',
-                        <div className="p-1 rounded-full border-2 border-[#D4AF37] bg-gradient-to-tr from-[#8C6B1F] via-[#FFE885] to-[#D4AF37] text-black shadow-sm flex items-center gap-1.5 px-3">
-                          <ShieldCheck className="w-4 h-4 text-black shrink-0" />
-                          <div className="text-left font-mono leading-none">
-                            <span className="text-[7.5px] font-black uppercase tracking-wider block">VALIDEZ OFICIAL 2026</span>
-                            <span className="text-[6.5px] font-bold text-neutral-900 block mt-0.5">INBR GLOBAL CERTIFIED</span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </>
-            ) : (
-              /* ================================================================= */
-              /* DISEÑO B: ORIENTACIÓN VERTICAL (Carta / A4)                        */
-              /* ================================================================= */
-              <div className={`p-4 sm:p-6 rounded-xl relative z-10 flex flex-col justify-between h-full min-h-[620px] ${
-                isTransparentLayer ? 'bg-transparent border-none' : 'border-2 border-[#D4AF37]/70 bg-white/70 shadow-sm'
-              }`}>
-                {/* ENCABEZADO OFICIAL INBR VERTICAL */}
-                <div className="flex items-start justify-between border-b-2 border-[#D4AF37]/50 pb-3 relative">
-                  {/* LOGO OFICIAL INBR */}
-                  {renderInteractiveElement(
-                    'logoOffset',
-                    'Logotipo',
-                    <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full border-2 border-[#D4AF37] p-1 shadow-lg bg-black overflow-hidden flex items-center justify-center">
-                      <img src={customLogoUrl} alt="Logo Oficial INBR" className="w-full h-full object-cover rounded-full" />
-                    </div>,
-                    { isImage: true, defaultWidth: 96 }
-                  )}
-
-                  <div className="text-right flex-1 pl-4">
-                    {renderInteractiveElement(
-                      'headerTitleOffset',
-                      'Título Superior',
-                      <div>
-                        <h2 
-                          className="text-2xl sm:text-3xl lg:text-4xl text-[#111111] leading-none select-none font-bold"
-                          style={{ 
-                            fontFamily: "'Pinyon Script', 'Great Vibes', cursive",
-                            fontSize: `${liveOffsets.headerTitleOffset?.fontSize || 32}px` 
-                          }}
-                        >
-                          International Breeds Registry
-                        </h2>
-                        <span 
-                          className="text-xs sm:text-sm font-semibold text-[#8C6B1F] tracking-widest italic block mt-1"
-                          style={{ fontFamily: "'Cinzel', Georgia, serif" }}
-                        >
-                          The new era is here
-                        </span>
-                      </div>
-                    )}
-                    <span 
-                      className="text-[9px] sm:text-[10px] font-bold text-[#8C6B1F] tracking-[0.2em] uppercase block mt-1.5"
-                      style={{ fontFamily: "'Montserrat', sans-serif" }}
-                    >
-                      Certificado Oficial de Registro Canino & Orígenes Certificados
-                    </span>
-                  </div>
-                </div>
-
-                {/* BLOQUE DEL NOMBRE REGISTRADO DEL EJEMPLAR */}
-                <div className={`my-3 text-center p-3 sm:p-4 rounded-xl border border-[#D4AF37]/40 relative ${
-                  isTransparentLayer ? 'bg-transparent border-dashed' : 'bg-white/80 shadow-sm'
-                }`}>
-                  {renderInteractiveElement(
-                    'dogNameOffset',
-                    'Nombre Ejemplar',
-                    <div>
-                      <span 
-                        className="text-[10px] uppercase font-bold text-[#8C6B1F] tracking-[0.2em] block"
-                        style={{ fontFamily: "'Montserrat', sans-serif" }}
-                      >
-                        Nombre Registrado del Ejemplar / Registered Canine Name:
-                      </span>
-                      <h1 
-                        className="font-black text-[#111111] uppercase tracking-wide leading-tight mt-1"
-                        style={{ 
-                          fontFamily: "'Montserrat', Arial, sans-serif",
-                          fontSize: `${liveOffsets.dogNameOffset?.fontSize || 30}px` 
-                        }}
-                      >
-                        {valOrXXX(activeDog.name)}
-                      </h1>
-                      <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
-                        <span className="px-2.5 py-0.5 rounded bg-black text-[#FFE885] font-mono text-[10px] font-bold uppercase border border-[#D4AF37]">
-                          REG: {valOrXXX(activeDog.regNumber)}
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded bg-black text-neutral-200 font-mono text-[10px] font-bold uppercase border border-neutral-700">
-                          CHIP: {valOrXXX(activeDog.microchip)}
-                        </span>
-                        <span className="px-2.5 py-0.5 rounded border border-emerald-600 bg-emerald-50 text-emerald-800 font-mono text-[10px] font-bold uppercase">
-                          ✓ IDENTIDAD VALIDADA OFICIAL
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* CUADRÍCULA DE DATOS TÉCNICOS (COLUMNAS SIMÉTRICAS) */}
-                <div className={`p-3 rounded-xl border border-[#D4AF37]/30 text-left ${
-                  isTransparentLayer ? 'bg-transparent border-dashed' : 'bg-white/80 shadow-sm'
-                }`}>
-                  <div className="grid grid-cols-2 gap-3 text-neutral-800">
-                    {/* RAZA */}
-                    <div>
-                      {renderInteractiveElement(
-                        'breedOffset',
-                        'Raza',
-                        <div className="p-0.5">
-                          <span className="text-[9px] uppercase font-bold text-[#8C6B1F] block" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-                            Raza Reconocida:
-                          </span>
-                          <strong 
-                            className="font-mono text-neutral-900 leading-none block font-bold text-xs sm:text-sm uppercase"
-                            style={{ fontSize: `${liveOffsets.breedOffset?.fontSize || 13}px` }}
-                          >
-                            {valOrXXX(activeDog.breed)}
-                          </strong>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* VARIEDAD */}
-                    <div className="p-0.5">
-                      <span className="text-[9px] uppercase font-bold text-[#8C6B1F] block" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-                        Variedad / Tipo:
-                      </span>
-                      <span className="font-mono font-bold text-neutral-900 leading-none block text-xs sm:text-sm uppercase">
-                        {valOrXXX(activeDog.variety)}
-                      </span>
-                    </div>
-
-                    {/* SEXO */}
-                    <div>
-                      {renderInteractiveElement(
-                        'genderOffset',
-                        'Sexo',
-                        <div className="p-0.5">
-                          <span className="text-[9px] uppercase font-bold text-[#8C6B1F] block" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-                            Sexo / Género:
-                          </span>
-                          <span 
-                            className="font-mono font-bold text-neutral-900 leading-none block text-xs sm:text-sm uppercase"
-                            style={{ fontSize: `${liveOffsets.genderOffset?.fontSize || 13}px` }}
-                          >
-                            {valOrXXX(activeDog.gender || (activeDog as any).sex)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* COLOR */}
-                    <div>
-                      {renderInteractiveElement(
-                        'colorOffset',
-                        'Color',
-                        <div className="p-0.5">
-                          <span className="text-[9px] uppercase font-bold text-[#8C6B1F] block" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-                            Color & Manto:
-                          </span>
-                          <span 
-                            className="font-mono font-bold text-neutral-900 leading-none block text-xs sm:text-sm uppercase"
-                            style={{ fontSize: `${liveOffsets.colorOffset?.fontSize || 13}px` }}
-                          >
-                            {valOrXXX(activeDog.color)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* FECHA DE NACIMIENTO */}
-                    <div>
-                      {renderInteractiveElement(
-                        'dobOffset',
-                        'Fecha Nacimiento',
-                        <div className="p-0.5">
-                          <span className="text-[9px] uppercase font-bold text-[#8C6B1F] block" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-                            Fecha de Nacimiento:
-                          </span>
-                          <strong 
-                            className="font-mono text-neutral-900 leading-none block font-bold text-xs sm:text-sm uppercase"
-                            style={{ fontSize: `${liveOffsets.dobOffset?.fontSize || 13}px` }}
-                          >
-                            {valOrXXX(activeDog.dob)}
-                          </strong>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* PROPIETARIO */}
-                    <div>
-                      {renderInteractiveElement(
-                        'ownerOffset',
-                        'Propietario',
-                        <div className="p-0.5">
-                          <span className="text-[9px] uppercase font-bold text-[#8C6B1F] block" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-                            Propietario Registrado:
-                          </span>
-                          <strong 
-                            className="font-mono font-bold text-neutral-900 leading-none block text-xs sm:text-sm uppercase truncate"
-                            style={{ fontSize: `${liveOffsets.ownerOffset?.fontSize || 13}px` }}
-                          >
-                            {valOrXXX(activeDog.owner)}
-                          </strong>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* CRIADOR */}
-                    <div>
-                      {renderInteractiveElement(
-                        'breederOffset',
-                        'Criador',
-                        <div className="p-0.5">
-                          <span className="text-[9px] uppercase font-bold text-[#8C6B1F] block" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-                            Criador Registrado:
-                          </span>
-                          <span 
-                            className="font-mono font-bold text-neutral-900 leading-none block text-xs sm:text-sm uppercase truncate"
-                            style={{ fontSize: `${liveOffsets.breederOffset?.fontSize || 13}px` }}
-                          >
-                            {valOrXXX(activeDog.breeder)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* PAÍS / SEDE */}
-                    <div className="p-0.5">
-                      <span className="text-[9px] uppercase font-bold text-[#8C6B1F] block" style={{ fontFamily: "'Montserrat', sans-serif" }}>
-                        Sede / País de Origen:
-                      </span>
-                      <span className="font-mono font-bold text-neutral-900 leading-none block text-xs sm:text-sm uppercase">
-                        {valOrXXX(activeDog.country)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* LINAJE DIRECTO (PADRE Y MADRE - GEN 1) */}
-                <div className={`my-2 p-3 rounded-xl border border-[#D4AF37]/50 ${
-                  isTransparentLayer ? 'bg-transparent border-dashed' : 'bg-white/70 shadow-sm'
-                }`}>
-                  <div className="text-[9px] font-mono font-bold text-[#8C6B1F] uppercase tracking-wider mb-2 flex items-center justify-between">
-                    <span className="flex items-center gap-1.5">
-                      <Dna className="w-3.5 h-3.5 text-[#8C6B1F]" />
-                      <span>✦ Linaje Directo Certificado (1ra Generación)</span>
-                    </span>
-                    <span className="text-neutral-500">Trazabilidad Oficial INBR</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3 text-left">
-                    {/* PADRE (SIRE) */}
-                    <div className="p-2 rounded-lg bg-neutral-50/80 border border-neutral-200">
-                      {renderInteractiveElement(
-                        'sireOffset',
-                        'Padre (Sire)',
-                        <div>
-                          <span className="text-[8px] uppercase font-bold text-neutral-500 font-mono block">
-                            PADRE / SIRE (GEN 1):
-                          </span>
-                          <strong className="text-black font-mono font-black text-xs block leading-tight uppercase truncate">
-                            {valOrXXX(activeDog.sire)}
-                          </strong>
-                          <span className="text-[#8C6B1F] font-mono text-[9px] font-bold block mt-0.5 uppercase">
-                            REG: {valOrXXX(activeDog.sireReg)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* MADRE (DAM) */}
-                    <div className="p-2 rounded-lg bg-neutral-50/80 border border-neutral-200">
-                      {renderInteractiveElement(
-                        'damOffset',
-                        'Madre (Dam)',
-                        <div>
-                          <span className="text-[8px] uppercase font-bold text-neutral-500 font-mono block">
-                            MADRE / DAM (GEN 1):
-                          </span>
-                          <strong className="text-black font-mono font-black text-xs block leading-tight uppercase truncate">
-                            {valOrXXX(activeDog.dam)}
-                          </strong>
-                          <span className="text-[#8C6B1F] font-mono text-[9px] font-bold block mt-0.5 uppercase">
-                            REG: {valOrXXX(activeDog.damReg)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* TEXTOS PERSONALIZADOS */}
-                {customTexts.map((ct) => (
-                  <div key={ct.id} className="relative">
-                    {renderInteractiveElement(
-                      ct.id,
-                      'Texto Extra',
-                      <div className="p-1">
-                        {editingCustomTextId === ct.id ? (
-                          <input
-                            type="text"
-                            value={ct.text}
-                            autoFocus
-                            onChange={(e) => {
-                              const newText = e.target.value;
-                              setCustomTexts((prev) =>
-                                prev.map((item) => (item.id === ct.id ? { ...item, text: newText } : item))
-                              );
-                            }}
-                            onBlur={() => setEditingCustomTextId(null)}
-                            className="bg-white border border-[#D4AF37] px-2 py-0.5 rounded text-sm text-black"
-                          />
-                        ) : (
-                          <span
-                            onDoubleClick={() => setEditingCustomTextId(ct.id)}
-                            style={{ fontSize: `${(liveOffsets as any)[ct.id]?.fontSize || ct.fontSize}px` }}
-                            className="font-bold text-neutral-900 cursor-text"
-                            title="Doble clic para editar texto"
-                          >
-                            {ct.text}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-
-                {/* PIE DE PÁGINA OFICIAL (FIRMA, SELLO DORADO, QR) */}
-                <div className="mt-auto pt-4 border-t-2 border-[#D4AF37]/50 flex flex-wrap items-center justify-between text-neutral-800 gap-3 relative z-20 shrink-0">
-                  {/* FIRMA OFICIAL AUTÓGRAFA */}
-                  <div className="text-left">
-                    {renderInteractiveElement(
-                      'dateOffset',
-                      'Firma Presidente',
-                      <div className="p-1">
-                        <div 
-                          className="text-2xl text-[#111111] leading-none select-none font-bold italic"
-                          style={{ fontFamily: "'Pinyon Script', 'Great Vibes', cursive" }}
-                        >
-                          Jonathan García
-                        </div>
-                        <span className="text-[8px] font-mono text-neutral-600 font-bold uppercase tracking-wider block mt-1">
-                          Presidente / CEO Fundador INBR
-                        </span>
-                        <strong 
-                          className="text-[9px] font-mono text-[#8C6B1F] block mt-0.5"
-                          style={{ fontSize: `${liveOffsets.dateOffset?.fontSize || 11}px` }}
-                        >
-                          EMISIÓN: {new Date().toLocaleDateString('es-ES', { day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase()}
-                        </strong>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* SELLO OFICIAL DORADO */}
-                  <div className="text-center">
-                    {renderInteractiveElement(
-                      'sealOffset',
-                      'Sello Oficial',
-                      <div className="p-1.5 rounded-full border-2 border-[#D4AF37] bg-gradient-to-tr from-[#8C6B1F] via-[#FFE885] to-[#D4AF37] text-black shadow-md flex items-center gap-1.5 px-3">
-                        <ShieldCheck className="w-5 h-5 text-black shrink-0" />
-                        <div className="text-left font-mono leading-none">
-                          <span className="text-[8px] font-black uppercase tracking-wider block">VALIDEZ OFICIAL 2026</span>
-                          <span className="text-[7px] font-bold text-neutral-900 block mt-0.5">INBR GLOBAL CERTIFIED</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* QR CODE OFICIAL */}
-                  <div className="flex items-center gap-2">
-                    {renderInteractiveElement(
-                      'qrOffset',
-                      'Código QR',
-                      <div className="p-1 flex items-center gap-2">
-                        <PedigreeQrBadge
-                          dog={activeDog as any}
-                          size="sm"
-                          label="Verificación"
-                          showSubtitle={false}
-                        />
-                        <div className="text-left font-mono">
-                          <span className="text-[8px] font-bold text-neutral-500 uppercase block leading-none">Verificación</span>
-                          <span className="text-[9px] font-extrabold text-[#8C6B1F] block leading-tight mt-0.5">OFICIAL INBR</span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ===================================================================== */}
-        {/* B. LIENZO REVERSO (GENOGRAMA 4G)                                     */}
-        {/* ===================================================================== */}
-        {docMode === 'certificate_back' && (
-          <div
-            id="designer-certificate-back-canvas"
-            className={`w-full bg-[#FAFAFA] text-black rounded-2xl relative shadow-2xl border-4 border-[#D4AF37] overflow-hidden transition-all ${
-              localOrientation === 'vertical'
-                ? 'max-w-[760px] min-h-[1050px] flex flex-col p-6 aspect-[210/297]'
-                : 'max-w-[1080px] min-h-[720px] flex p-8 aspect-[297/210]'
-            }`}
-            style={{
-              backgroundImage: certBackBackgroundUrl ? `url(${certBackBackgroundUrl})` : undefined,
-              backgroundSize: '100% 100%',
-              backgroundPosition: 'center',
-            }}
-          >
-            {/* Columna Lateral con Logo y QR */}
-            <div className={`bg-black text-white p-4 rounded-xl flex flex-col justify-between shrink-0 ${
-              localOrientation === 'vertical' ? 'w-full flex-row items-center mb-4' : 'w-64 mr-6'
-            }`}>
-              <div className="flex flex-col items-center">
-                {renderInteractiveElement(
-                  'logoOffset',
-                  'Logo Reverso',
-                  <div className="w-full h-full rounded-full border-2 border-[#D4AF37] p-0.5 overflow-hidden">
-                    <img src={customLogoUrl} alt="Logo" className="w-full h-full object-cover rounded-full" />
-                  </div>,
-                  { isImage: true, defaultWidth: 80 }
-                )}
-                <h4 className="text-sm font-black text-[#D4AF37] font-serif uppercase mt-2 text-center">
-                  {activeDog.name}
-                </h4>
-                <span className="text-[10px] font-mono text-neutral-300">REG: {activeDog.regNumber}</span>
-              </div>
-
-              <div className="flex flex-col items-center mt-3">
-                {renderInteractiveElement(
-                  'qrOffset',
-                  'QR Reverso',
-                  <PedigreeQrBadge dog={activeDog} size="sm" label="VERIFICAR" />,
-                  { isImage: true, defaultWidth: 100 }
-                )}
-              </div>
-            </div>
-
-            {/* Árbol Genealógico */}
-            <div className="flex-1 space-y-4 font-mono text-xs">
-              <div className="border-b border-neutral-300 pb-2">
-                <h3 className="text-base sm:text-lg font-black text-black uppercase">Genograma 4 Generaciones Oficiales</h3>
-                <span className="text-[10px] text-neutral-500">International Breeds Registry</span>
-              </div>
-
-              {/* Padres (Gen 1) */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  {renderInteractiveElement(
-                    'sireOffset',
-                    'Padre (Sire)',
-                    <div className="p-3 rounded-xl bg-white border border-neutral-300">
-                      <span className="text-[9px] text-neutral-500 uppercase block font-bold">PADRE / SIRE (GEN 1):</span>
-                      <strong className="text-black text-sm block">{activePedigree.sire.name}</strong>
-                      <span className="text-[10px] text-neutral-600">REG: {activePedigree.sire.regNumber}</span>
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  {renderInteractiveElement(
-                    'damOffset',
-                    'Madre (Dam)',
-                    <div className="p-3 rounded-xl bg-white border border-neutral-300">
-                      <span className="text-[9px] text-neutral-500 uppercase block font-bold">MADRE / DAM (GEN 1):</span>
-                      <strong className="text-black text-sm block">{activePedigree.dam.name}</strong>
-                      <span className="text-[10px] text-neutral-600">REG: {activePedigree.dam.regNumber}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Abuelos (Gen 2) */}
-              <div>
-                {renderInteractiveElement(
-                  'grandparentsOffset',
-                  'Abuelos (Gen 2)',
-                  <div className="p-3 rounded-xl bg-white border border-neutral-300 space-y-1">
-                    <span className="text-[9px] text-neutral-500 uppercase block font-bold">ABUELOS (GEN 2):</span>
-                    <div className="grid grid-cols-2 gap-2 text-[10px]">
-                      <div>Pat: <strong>{activePedigree.sireSire.name}</strong> / <strong>{activePedigree.sireDam.name}</strong></div>
-                      <div>Mat: <strong>{activePedigree.damSire.name}</strong> / <strong>{activePedigree.damDam.name}</strong></div>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ===================================================================== */}
-        {/* C. LIENZO CREDENCIAL PVC                                             */}
-        {/* ===================================================================== */}
-        {docMode === 'pvc' && (
-          <div
-            id="designer-pvc-canvas"
-            className="w-[450px] h-[280px] rounded-2xl p-4 text-white relative shadow-2xl border-2 border-[#D4AF37] overflow-hidden flex flex-col justify-between my-6"
-            style={{
-              backgroundImage: pvcBackgroundUrl
-                ? `url(${pvcBackgroundUrl})`
-                : 'linear-gradient(135deg, #1A1813 0%, #0D0D0D 50%, #1F1B12 100%)',
-              backgroundSize: '100% 100%',
-              backgroundPosition: 'center',
-            }}
-          >
-            {/* Header Credencial */}
-            <div className="flex items-center justify-between pb-2 border-b border-[#D4AF37]/50 relative z-10">
-              <div className="flex items-center gap-2">
-                {renderInteractiveElement(
-                  'pvcLogoOffset',
-                  'Logo Credencial',
-                  <div className="w-full h-full rounded-full border border-[#D4AF37] p-0.5 bg-black overflow-hidden">
-                    <img src={customLogoUrl} alt="Logo" className="w-full h-full object-cover rounded-full" />
-                  </div>,
-                  { isImage: true, defaultWidth: 36 }
-                )}
-                <div>
-                  <span className="text-[10px] font-black tracking-wider text-gold-gradient uppercase block leading-none">
-                    INTERNATIONAL BREEDS REGISTRY
-                  </span>
-                  <span className="text-[8px] font-mono text-neutral-400">CREDENTIAL ID • OFICIAL (CR80)</span>
-                </div>
-              </div>
-              <span className="text-[8px] font-mono px-2 py-0.5 rounded bg-[#D4AF37]/20 border border-[#D4AF37]/60 text-[#FFE885] font-bold">
-                OFICIAL
-              </span>
-            </div>
-
-            {/* Cuerpo Credencial */}
-            <div className="grid grid-cols-12 gap-3 items-center py-2 relative z-10">
-              <div className="col-span-4 flex flex-col items-center">
-                {renderInteractiveElement(
-                  'pvcPhotoOffset',
-                  'Foto Credencial',
-                  <div className="w-full h-full rounded-xl overflow-hidden border-2 border-[#D4AF37] bg-black shadow">
-                    <img src={activeDog.imageUrl} alt={activeDog.name} className="w-full h-full object-cover" />
-                  </div>,
-                  { isImage: true, defaultWidth: 90 }
-                )}
-              </div>
-
-              <div className="col-span-8 space-y-1 text-left">
-                {/* Nombre */}
-                {renderInteractiveElement(
-                  'pvcNameOffset',
-                  'Nombre',
-                  <h5 
-                    className="font-black text-white font-serif tracking-wide truncate leading-tight"
-                    style={{ fontSize: `${liveOffsets.pvcNameOffset?.fontSize || 14}px` }}
-                  >
-                    {activeDog.name}
-                  </h5>
-                )}
-
-                <div className="text-[10px] space-y-0.5 text-neutral-300 font-mono">
-                  {/* Registro */}
-                  {renderInteractiveElement(
-                    'pvcRegOffset',
-                    'N° Reg',
-                    <div>
-                      <span className="text-neutral-500">REG:</span>{' '}
-                      <strong 
-                        className="text-[#FFE885]"
-                        style={{ fontSize: `${liveOffsets.pvcRegOffset?.fontSize || 10}px` }}
-                      >
-                        {activeDog.regNumber}
-                      </strong>
-                    </div>
-                  )}
-
-                  {/* Microchip */}
-                  {renderInteractiveElement(
-                    'pvcChipOffset',
-                    'Microchip',
-                    <div>
-                      <span className="text-neutral-500">CHIP:</span>{' '}
-                      <span style={{ fontSize: `${liveOffsets.pvcChipOffset?.fontSize || 10}px` }}>
-                        {activeDog.microchip}
-                      </span>
-                    </div>
-                  )}
-
-                  {/* Raza */}
-                  {renderInteractiveElement(
-                    'pvcBreedOffset',
-                    'Raza',
-                    <div>
-                      <span className="text-neutral-400" style={{ fontSize: `${liveOffsets.pvcBreedOffset?.fontSize || 9}px` }}>
-                        {activeDog.breed}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Footer Credencial */}
-            <div className="flex items-center justify-between pt-1 border-t border-neutral-800 text-[8px] font-mono text-neutral-400 relative z-10">
-              {renderInteractiveElement(
-                'pvcOwnerOffset',
-                'Titular',
-                <span>TITULAR: <strong className="text-white" style={{ fontSize: `${liveOffsets.pvcOwnerOffset?.fontSize || 9}px` }}>{activeDog.owner}</strong></span>
+        {/* RIGHT ARTBOARD CANVAS AREA */}
+        <div className="flex-1 w-full rounded-3xl bg-slate-950 p-4 sm:p-6 border border-slate-800 space-y-6">
+          {(viewMode === 'front' || viewMode === 'both') && (
+            <div className="space-y-2">
+              {viewMode === 'both' && (
+                <p className="text-[11px] font-black uppercase tracking-widest text-amber-400">
+                  Cara 1 — Certificado Oficial ({effectiveTier})
+                </p>
               )}
-
-              {renderInteractiveElement(
-                'pvcQrOffset',
-                'Seguridad',
-                <span className="text-[#FFE885] font-bold" style={{ fontSize: `${liveOffsets.pvcQrOffset?.fontSize || 8}px` }}>
-                  INBR OFICIAL • CR80
-                </span>
-              )}
+              <ScaledArtboardFrame width={certDims.width} height={certDims.height}>
+                <FrontCertificateArtboard
+                  id="designer-artboard-front"
+                  dog={currentDog}
+                  pedigree={pedigree}
+                  tier={effectiveTier}
+                  orientation={localOrientation}
+                  backgroundUrl={frontBg}
+                  logoUrl={siteLogoUrl}
+                  showPhoto={showPhoto}
+                  transparentLayer={isTransparentLayer}
+                  offsets={liveOffsets}
+                  isEditMode={isEditMode}
+                  selectedField={selectedField}
+                  onSelectField={setSelectedField}
+                  onFieldPointerDown={handleFieldPointerDown}
+                  onFieldResizeDown={handleFieldResizeDown}
+                />
+              </ScaledArtboardFrame>
             </div>
-          </div>
-        )}
+          )}
+
+          {(viewMode === 'back' || viewMode === 'both') && (
+            <div className="space-y-2">
+              {viewMode === 'both' && (
+                <p className="text-[11px] font-black uppercase tracking-widest text-amber-400">
+                  Cara 2 — Genograma Genealogía ({forceShow4G ? '4 Generaciones' : '3 Generaciones'})
+                </p>
+              )}
+              <ScaledArtboardFrame width={certDims.width} height={certDims.height}>
+                <BackGenogramArtboard
+                  id="designer-artboard-back"
+                  dog={currentDog}
+                  pedigree={pedigree}
+                  tier={effectiveTier}
+                  orientation={localOrientation}
+                  backgroundUrl={backBg}
+                  logoUrl={siteLogoUrl}
+                  transparentLayer={isTransparentLayer}
+                  forceShow4G={forceShow4G}
+                  offsets={liveOffsets}
+                  isEditMode={isEditMode}
+                  selectedField={selectedField}
+                  onSelectField={setSelectedField}
+                  onFieldPointerDown={handleFieldPointerDown}
+                  onFieldResizeDown={handleFieldResizeDown}
+                />
+              </ScaledArtboardFrame>
+            </div>
+          )}
+
+          {viewMode === 'pvc' && (
+            <div className="max-w-[780px] mx-auto">
+              <ScaledArtboardFrame width={PVC_ARTBOARD_DIMS.width} height={PVC_ARTBOARD_DIMS.height}>
+                <PvcCredentialArtboard
+                  id="designer-artboard-pvc"
+                  dog={currentDog}
+                  tier={effectiveTier}
+                  backgroundUrl={pvcBg}
+                  logoUrl={siteLogoUrl}
+                  transparentLayer={isTransparentLayer}
+                  offsets={liveOffsets}
+                  isEditMode={isEditMode}
+                  selectedField={selectedField}
+                  onSelectField={setSelectedField}
+                  onFieldPointerDown={handleFieldPointerDown}
+                  onFieldResizeDown={handleFieldResizeDown}
+                />
+              </ScaledArtboardFrame>
+            </div>
+          )}
+
+          {viewMode === 'litter' && (
+            <ScaledArtboardFrame width={certDims.width} height={certDims.height}>
+              <LitterCertificateArtboard
+                id="designer-artboard-litter"
+                dog={currentDog}
+                pedigree={pedigree}
+                tier={effectiveTier}
+                orientation={localOrientation}
+                backgroundUrl={litterBg}
+                logoUrl={siteLogoUrl}
+                transparentLayer={isTransparentLayer}
+                offsets={liveOffsets}
+                isEditMode={isEditMode}
+                selectedField={selectedField}
+                onSelectField={setSelectedField}
+                onFieldPointerDown={handleFieldPointerDown}
+                onFieldResizeDown={handleFieldResizeDown}
+              />
+            </ScaledArtboardFrame>
+          )}
+
+          {viewMode === 'permanente' && (
+            <div className="max-w-[820px] mx-auto">
+              <ScaledArtboardFrame width={permDims.width} height={permDims.height}>
+                <PermanenteApplicationArtboard
+                  id="designer-artboard-permanente"
+                  dog={currentDog}
+                  pedigree={pedigree}
+                  tier={effectiveTier}
+                  orientation="vertical"
+                  backgroundUrl={permanenteBg}
+                  logoUrl={siteLogoUrl}
+                  transparentLayer={isTransparentLayer}
+                  offsets={liveOffsets}
+                  isEditMode={isEditMode}
+                  selectedField={selectedField}
+                  onSelectField={setSelectedField}
+                  onFieldPointerDown={handleFieldPointerDown}
+                  onFieldResizeDown={handleFieldResizeDown}
+                />
+              </ScaledArtboardFrame>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

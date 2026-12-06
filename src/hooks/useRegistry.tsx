@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { BREEDERS_DIRECTORY, DogRecord } from '../data/registryData';
 import { supabase, SupabasePerro, searchDogInSupabase as libSearchDog } from '../lib/supabase';
 import { getBreedImageByIdOrName, isLegacyStockUrl, resolveOfficialBreed } from '../utils/breedImages';
+import { SASHA_GENOGRAM_RECORDS } from '../utils/documentThemes';
 
 export { supabase };
 
@@ -102,6 +103,8 @@ interface PerroMetadataJson {
   points?: number;
   titles?: string[];
   dobRaw?: string;
+  dna?: string;
+  level?: 'ORO' | 'PLATA' | 'BRONCE';
   isGenogramRef?: boolean;
   displayReg?: string;
   sourceTable?: string;
@@ -132,6 +135,8 @@ function serializePerroMetadata(d: Partial<DogRecord>): string {
     points: typeof d.points === 'number' && Number.isFinite(d.points) ? d.points : undefined,
     titles: Array.isArray(d.titles) && d.titles.length > 0 ? d.titles : undefined,
     dobRaw: d.dob && !toStrictIsoDate(d.dob) && d.dob !== 'SIN FECHA' ? d.dob : undefined,
+    dna: d.dna && d.dna !== 'XXX' ? d.dna : d.dna === 'XXX' ? 'XXX' : undefined,
+    level: d.level || undefined,
     isGenogramRef: d.isGenogramRef ? true : undefined,
     displayReg: d.isGenogramRef && d.regNumber ? d.regNumber : undefined,
     sourceTable: d.sourceTable || undefined,
@@ -173,6 +178,8 @@ function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
     color: primary.color && primary.color !== 'Estándar Oficial' && primary.color !== 'SIN ESPECIFICAR' ? primary.color : secondary.color,
     points: primary.points > 0 ? primary.points : secondary.points,
     titles: primary.titles && primary.titles.length > 0 ? primary.titles : secondary.titles,
+    dna: primary.dna && primary.dna !== 'XXX' ? primary.dna : secondary.dna || primary.dna,
+    level: primary.level || secondary.level,
     extraFields: primary.extraFields || secondary.extraFields,
     genogram: primary.genogram || secondary.genogram,
   };
@@ -324,6 +331,8 @@ export function mapSupabaseToDogRecord(p: SupabasePerro): DogRecord {
     damReg: cleanDamReg,
     points: typeof meta.points === 'number' ? meta.points : 0,
     titles: resolvedTitles,
+    dna: meta.dna || meta.extraFields?.DNA || meta.extraFields?.ADN || 'XXX',
+    level: meta.level,
     imageUrl: photo,
     status: 'ACTIVE_VALIDATED' as any,
     extraFields: meta.extraFields,
@@ -368,9 +377,25 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return Array.from(map.values());
   });
 
-  const dogs = useMemo(() => allRecords.filter((d) => !d.isGenogramRef), [allRecords]);
-  const genogramDogs = useMemo(() => allRecords.filter((d) => Boolean(d.isGenogramRef)), [allRecords]);
-  const allPedigreeDogs = allRecords;
+  const mergedRecordsWithPresets = useMemo(() => {
+    const map = new Map<string, DogRecord>();
+    // Seed SASHA (B10343) + Peru Genogram baseline if missing, then overlay all real Supabase records
+    SASHA_GENOGRAM_RECORDS.forEach((p) => {
+      const k = getDogStorageMapKey(p);
+      if (k) map.set(k, p);
+    });
+    allRecords.forEach((d) => {
+      const k = getDogStorageMapKey(d);
+      if (!k) return;
+      const existing = map.get(k);
+      map.set(k, existing ? mergeDogRecords(existing, d) : d);
+    });
+    return Array.from(map.values());
+  }, [allRecords]);
+
+  const dogs = useMemo(() => mergedRecordsWithPresets.filter((d) => !d.isGenogramRef), [mergedRecordsWithPresets]);
+  const genogramDogs = useMemo(() => mergedRecordsWithPresets.filter((d) => Boolean(d.isGenogramRef)), [mergedRecordsWithPresets]);
+  const allPedigreeDogs = mergedRecordsWithPresets;
 
   const [breeders, setBreeders] = useState<typeof BREEDERS_DIRECTORY>(() => {
     if (typeof window !== 'undefined') {
@@ -594,10 +619,11 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const dedupedRecordsMap = new Map<string, any>();
     incomingCleaned.forEach((d) => {
       const isGeno = Boolean(d.isGenogramRef);
-      const dbStorageReg = isGeno
+      const rawKey = isGeno
         ? (d.storageKey || deterministicGenogramKey(d)).replace(/\*/g, '').trim().toUpperCase()
         : (d.regNumber || '').replace(/\*/g, '').trim().toUpperCase();
-      if (!dbStorageReg) return;
+      if (!rawKey) return;
+      const dbStorageReg = isGeno && !rawKey.startsWith('GENOREF-') ? `GENOREF-${rawKey}` : rawKey;
 
       const dbTipoRegistro = isGeno
         ? 'GENOGRAMA_REF'
@@ -649,34 +675,43 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     let supabaseSaved = 0;
     let firstSupabaseError: string | undefined;
 
-    // 1. Primary path: server-side service_role upsert (/api/registry/batch-upsert)
-    let usedServerRoute = false;
-    try {
-      const serverRes = await fetch('/api/registry/batch-upsert', {
-        method: 'POST',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ records: recordsToInsert }),
-      });
-      if (serverRes.ok) {
-        const sJson = await serverRes.json();
-        if (typeof sJson?.savedCount === 'number' && sJson.savedCount > 0) {
-          usedServerRoute = true;
-          supabaseSaved = sJson.savedCount;
-          if (sJson.errorMessage) firstSupabaseError = sJson.errorMessage;
-          if (typeof sJson.totalInDb === 'number') setSupabaseTotalCount(sJson.totalInDb);
+    // 1. Primary path: chunked server-side service_role upsert (/api/registry/batch-upsert)
+    const serverChunkSize = 200;
+    const failedServerRecords: any[] = [];
+    for (let i = 0; i < recordsToInsert.length; i += serverChunkSize) {
+      const chunk = recordsToInsert.slice(i, i + serverChunkSize);
+      try {
+        const serverRes = await fetch('/api/registry/batch-upsert', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ records: chunk }),
+        });
+        if (serverRes.ok) {
+          const sJson = await serverRes.json();
+          if (typeof sJson?.savedCount === 'number' && sJson.savedCount > 0) {
+            supabaseSaved += sJson.savedCount;
+            if (sJson.errorMessage && !firstSupabaseError) firstSupabaseError = sJson.errorMessage;
+            if (typeof sJson.totalInDb === 'number') setSupabaseTotalCount(sJson.totalInDb);
+          } else {
+            if (sJson?.errorMessage && !firstSupabaseError) firstSupabaseError = sJson.errorMessage;
+            failedServerRecords.push(...chunk);
+          }
+        } else {
+          failedServerRecords.push(...chunk);
         }
+      } catch (serverErr) {
+        console.warn('Server batch-upsert chunk fallback to direct Supabase:', serverErr);
+        failedServerRecords.push(...chunk);
       }
-    } catch (serverErr) {
-      console.warn('Server batch-upsert fallback to direct Supabase:', serverErr);
     }
 
-    // 2. Direct Supabase fallback if server route is unavailable
-    if (!usedServerRoute) {
+    // 2. Direct Supabase fallback for any chunk not saved by server route
+    if (failedServerRecords.length > 0) {
       const batchSize = 100;
       try {
-        for (let i = 0; i < recordsToInsert.length; i += batchSize) {
-          const batch = recordsToInsert.slice(i, i + batchSize);
+        for (let i = 0; i < failedServerRecords.length; i += batchSize) {
+          const batch = failedServerRecords.slice(i, i + batchSize);
           const { error } = await supabase
             .from('perros')
             .upsert(batch, { onConflict: 'numero_registro' });
@@ -699,7 +734,9 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       } catch (err: any) {
         console.warn('Network error saving to Supabase:', err);
-        firstSupabaseError = err?.message || 'Error de red al guardar en Supabase';
+        if (!firstSupabaseError) {
+          firstSupabaseError = err?.message || 'Error de red al guardar en Supabase';
+        }
       }
     }
 
@@ -761,7 +798,9 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         patch.damReg !== undefined ||
         patch.points !== undefined ||
         patch.titles !== undefined ||
-        patch.dob !== undefined
+        patch.dob !== undefined ||
+        patch.dna !== undefined ||
+        patch.level !== undefined
       ) {
         dbPatch.paquete_vendido = serializePerroMetadata(mergedDog);
       }

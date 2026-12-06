@@ -72,6 +72,17 @@ export interface LayoutOffsetItem {
   text?: string;
 }
 
+export type DocumentTier = 'ORO' | 'PLATA' | 'BRONCE';
+export type DocumentFormatKind = 'front' | 'back' | 'pvc' | 'litter' | 'permanente';
+
+export interface BreedDocumentTemplate {
+  breedName: string;
+  breed?: string;
+  orientation?: 'horizontal' | 'vertical';
+  backgrounds?: Partial<Record<DocumentTier, Partial<Record<DocumentFormatKind, string>>>>;
+  offsets?: Partial<CertificateLayoutOffsets>;
+}
+
 export interface CertificateLayoutOffsets {
   dogNameOffset: LayoutOffsetItem;
   regNumberOffset: LayoutOffsetItem;
@@ -82,6 +93,7 @@ export interface CertificateLayoutOffsets {
   dobOffset: LayoutOffsetItem;
   colorOffset: LayoutOffsetItem;
   genderOffset?: LayoutOffsetItem;
+  dnaOffset?: LayoutOffsetItem;
   dateOffset: LayoutOffsetItem;
   // Elementos Credencial PVC (Formato Tarjeta ID CR80 de Bolsillo)
   pvcNameOffset: LayoutOffsetItem;
@@ -91,6 +103,7 @@ export interface CertificateLayoutOffsets {
   pvcColorOffset?: LayoutOffsetItem;
   pvcDobOffset?: LayoutOffsetItem;
   pvcOwnerOffset?: LayoutOffsetItem;
+  pvcDnaOffset?: LayoutOffsetItem;
   pvcLogoOffset?: LayoutOffsetItem;
   pvcPhotoOffset?: LayoutOffsetItem;
   pvcQrOffset?: LayoutOffsetItem;
@@ -327,6 +340,8 @@ export interface DynamicContentConfig {
   certBackBackgroundUrl?: string;
   litterBackgroundUrl?: string;
   pvcBackgroundUrl?: string;
+  tierBackgrounds?: Partial<Record<DocumentTier, Partial<Record<DocumentFormatKind, string>>>>;
+  breedTemplates?: Record<string, BreedDocumentTemplate>;
   certificateOrientation?: 'horizontal' | 'vertical';
   showPhotoOnCert?: boolean;
   showNotarySealOnCert?: boolean;
@@ -352,6 +367,7 @@ export const DEFAULT_CERTIFICATE_OFFSETS: CertificateLayoutOffsets = {
   dobOffset: { x: 0, y: 0, fontSize: 13 },
   colorOffset: { x: 0, y: 0, fontSize: 13 },
   genderOffset: { x: 0, y: 0, fontSize: 13 },
+  dnaOffset: { x: 0, y: 0, fontSize: 13 },
   dateOffset: { x: 0, y: 0, fontSize: 12 },
   pvcNameOffset: { x: 0, y: 0, fontSize: 14 },
   pvcRegOffset: { x: 0, y: 0, fontSize: 10 },
@@ -360,6 +376,7 @@ export const DEFAULT_CERTIFICATE_OFFSETS: CertificateLayoutOffsets = {
   pvcColorOffset: { x: 0, y: 0, fontSize: 10 },
   pvcDobOffset: { x: 0, y: 0, fontSize: 10 },
   pvcOwnerOffset: { x: 0, y: 0, fontSize: 9 },
+  pvcDnaOffset: { x: 0, y: 0, fontSize: 9 },
   pvcLogoOffset: { x: 0, y: 0, fontSize: 12 },
   pvcPhotoOffset: { x: 0, y: 0, fontSize: 12 },
   pvcQrOffset: { x: 0, y: 0, fontSize: 12 },
@@ -438,6 +455,8 @@ export const DEFAULT_DYNAMIC_CONTENT: DynamicContentConfig = {
   certBackBackgroundUrl: '',
   litterBackgroundUrl: '',
   pvcBackgroundUrl: '',
+  tierBackgrounds: {},
+  breedTemplates: {},
   siteLogoUrl: '/logo-inbr.jpg',
   certificateOrientation: 'vertical',
   showPhotoOnCert: false,
@@ -1282,6 +1301,7 @@ export function sanitizeCertificateOffsets(
     dobOffset: clampXY(merged.dobOffset, 200, 110, 9, 20),
     colorOffset: clampXY(merged.colorOffset, 200, 110, 9, 20),
     genderOffset: clampXY(merged.genderOffset, 200, 110, 9, 20),
+    dnaOffset: clampXY(merged.dnaOffset, 200, 110, 9, 20),
     dateOffset: clampXY(merged.dateOffset, 180, 60, 10, 22),
     logoOffset: clampXY(merged.logoOffset, 260, 150, 9, 24),
     qrOffset: { ...clampXY(merged.qrOffset, 220, 140, 10, 20), hidden: false },
@@ -1418,6 +1438,58 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
       Boolean(config.certificateBackgroundUrl),
       Boolean(config.certBackBackgroundUrl)
     ),
+    tierBackgrounds: (() => {
+      const tb = config.tierBackgrounds || {};
+      const cleanTier = (t?: { front?: string; back?: string; pvc?: string; litter?: string; permanente?: string }) =>
+        t
+          ? {
+              front: sanitizeImage(t.front),
+              back: sanitizeImage(t.back),
+              pvc: sanitizeImage(t.pvc),
+              litter: sanitizeImage(t.litter),
+              permanente: sanitizeImage(t.permanente),
+            }
+          : undefined;
+      return {
+        ORO: cleanTier(tb.ORO),
+        PLATA: cleanTier(tb.PLATA),
+        BRONCE: cleanTier(tb.BRONCE),
+      };
+    })(),
+    breedTemplates: (() => {
+      const bt = config.breedTemplates || {};
+      const cleaned: Record<string, BreedDocumentTemplate> = {};
+      Object.entries(bt).forEach(([key, tpl]) => {
+        if (!tpl || typeof tpl !== 'object') return;
+        const cleanBgGroup = (g?: { front?: string; back?: string; pvc?: string; litter?: string; permanente?: string }) =>
+          g
+            ? {
+                front: sanitizeImage(g.front),
+                back: sanitizeImage(g.back),
+                pvc: sanitizeImage(g.pvc),
+                litter: sanitizeImage(g.litter),
+                permanente: sanitizeImage(g.permanente),
+              }
+            : undefined;
+        const resolvedBreed = cleanBreedTerm(tpl.breedName || tpl.breed || key);
+        cleaned[key] = {
+          breedName: resolvedBreed,
+          breed: resolvedBreed,
+          orientation: tpl.orientation,
+          backgrounds: tpl.backgrounds
+            ? {
+                ORO: cleanBgGroup(tpl.backgrounds.ORO),
+                PLATA: cleanBgGroup(tpl.backgrounds.PLATA),
+                BRONCE: cleanBgGroup(tpl.backgrounds.BRONCE),
+              }
+            : undefined,
+          offsets: tpl.offsets
+            ? sanitizeCertificateOffsets(tpl.offsets, true, true)
+            : undefined,
+        };
+      });
+      return cleaned;
+    })(),
     heroBannerUrl: isLegacyStockUrl(config.heroBannerUrl)
       ? DEFAULT_DYNAMIC_CONTENT.heroBannerUrl
       : sanitizeImage(config.heroBannerUrl) || DEFAULT_DYNAMIC_CONTENT.heroBannerUrl,
@@ -1528,7 +1600,9 @@ function mergeParsedConfig(parsed: any): DynamicContentConfig {
     specialEditionList: Array.isArray(parsed.specialEditionList)
       ? parsed.specialEditionList
       : DEFAULT_DYNAMIC_CONTENT.specialEditionList,
-    certificateOffsets: parsed.certificateOffsets || DEFAULT_DYNAMIC_CONTENT.certificateOffsets,
+    certificateOffsets: parsed.certificateOffsets || DEFAULT_CERTIFICATE_OFFSETS,
+    tierBackgrounds: parsed.tierBackgrounds || DEFAULT_DYNAMIC_CONTENT.tierBackgrounds,
+    breedTemplates: parsed.breedTemplates || DEFAULT_DYNAMIC_CONTENT.breedTemplates,
     sectionVisibility: {
       ...DEFAULT_DYNAMIC_CONTENT.sectionVisibility,
       ...(parsed.sectionVisibility || {}),

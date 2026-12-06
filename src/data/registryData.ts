@@ -20,6 +20,8 @@ export interface DogRecord {
   titles: string[];
   imageUrl: string;
   status: 'ACTIVE_VALIDATED' | 'CHAMPION' | 'PENDING';
+  dna?: string;
+  level?: 'ORO' | 'PLATA' | 'BRONCE';
   isGenogramRef?: boolean;
   storageKey?: string;
   sourceTable?: string;

@@ -288,8 +288,8 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       const fallbackIdx = aoa.slice(0, 25).findIndex(
         (row) => (row || []).filter((c) => {
           const txt = cellToCleanText(c);
-          return txt.length > 0 && txt.length <= 40;
-        }).length >= 3
+          return txt.length > 0 && txt.length <= 45;
+        }).length >= 2
       );
       if (fallbackIdx === -1) {
         return { rows: [], cols: {}, missingRegs: 0, headers: [], meta };
@@ -371,7 +371,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     let nameCol = resolveOverride(
       'name',
       matchHeader(
-        ['nombreejemplar', 'nombredelperro', 'nombreperro', 'nombrecanino', 'ejemplar', 'perro', 'canino', 'mascota', 'cachorro', 'cria', 'dogname', 'nombre', 'name'],
+        ['nombreejemplar', 'nombredelperro', 'nombreperro', 'nombrecanino', 'ejemplar', 'ejemplares', 'perro', 'canino', 'mascota', 'cachorro', 'cria', 'hijo', 'descendiente', 'sujeto', 'dogname', 'nombre', 'nombres', 'name'],
         ['padre', 'madre', 'sire', 'dam', 'propietario', 'dueno', 'criador', 'owner', 'cliente', 'solicitante']
       )
     );
@@ -651,7 +651,9 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       });
 
       const storageKey = isRowGenogramaRef
-        ? (cleanRawReg || buildGenogramStorageKey(name, sire, dam, breed, color, country))
+        ? (cleanRawReg
+            ? (cleanRawReg.startsWith('GENOREF-') ? cleanRawReg : `GENOREF-${cleanRawReg}`)
+            : buildGenogramStorageKey(name, sire, dam, breed, color, country))
         : reg;
 
       rows.push({
@@ -866,6 +868,14 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       } finally {
         setIsProcessing(false);
       }
+    };
+
+    reader.onerror = () => {
+      setParsedDogs([]);
+      setDetectedCols(null);
+      setRawHeaders([]);
+      setErrorMessage('No se pudo leer el archivo desde tu dispositivo. Verifica que el archivo Excel no esté dañado o abierto en otro programa.');
+      setIsProcessing(false);
     };
 
     reader.readAsArrayBuffer(file);

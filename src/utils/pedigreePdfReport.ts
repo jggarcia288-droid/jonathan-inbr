@@ -28,17 +28,31 @@ export function addOfficialDossierPage(
   const pageWidth = isVertical ? 210 : 297;
   const pageHeight = isVertical ? 297 : 210;
 
-  // Background tint: warm parchment / ivory #FCFAF5
-  pdf.setFillColor(252, 250, 245);
+  const tierUpper = (dog.level || (dog.status === 'CHAMPION' ? 'ORO' : 'PLATA')).toUpperCase();
+  const tierColor: [number, number, number] =
+    tierUpper === 'ORO'
+      ? [212, 175, 55]
+      : tierUpper === 'BRONCE'
+      ? [180, 98, 42]
+      : [148, 163, 184];
+  const paperColor: [number, number, number] =
+    tierUpper === 'ORO'
+      ? [252, 249, 239]
+      : tierUpper === 'BRONCE'
+      ? [250, 243, 236]
+      : [246, 249, 252];
+
+  // Background tint matching Oro / Plata / Bronce
+  pdf.setFillColor(...paperColor);
   pdf.rect(0, 0, pageWidth, pageHeight, 'F');
 
-  // Outer luxury border (gold)
-  pdf.setDrawColor(212, 175, 55); // #D4AF37
+  // Outer luxury border matching tier
+  pdf.setDrawColor(...tierColor);
   pdf.setLineWidth(1.2);
   pdf.roundedRect(8, 8, pageWidth - 16, pageHeight - 16, 3, 3, 'S');
 
   // Inner thin border
-  pdf.setDrawColor(180, 140, 40);
+  pdf.setDrawColor(120, 110, 95);
   pdf.setLineWidth(0.4);
   pdf.roundedRect(10, 10, pageWidth - 20, pageHeight - 20, 2, 2, 'S');
 
@@ -47,22 +61,22 @@ export function addOfficialDossierPage(
     // LANDSCAPE LAYOUT (297 x 210 mm)
     // ==========================================
 
-    // Header bar (Black & Gold)
+    // Header bar
     pdf.setFillColor(18, 16, 12);
     pdf.roundedRect(13, 13, pageWidth - 26, 22, 2, 2, 'F');
-    pdf.setDrawColor(212, 175, 55);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.6);
     pdf.line(15, 34, pageWidth - 15, 34);
 
-    pdf.setTextColor(255, 232, 133);
+    pdf.setTextColor(255, 240, 190);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(13);
     pdf.text('INTERNATIONAL BREEDS REGISTRY (INBR)', pageWidth / 2, 21, { align: 'center' });
 
-    pdf.setTextColor(212, 175, 55);
+    pdf.setTextColor(...tierColor);
     pdf.setFontSize(7.5);
     pdf.setFont('helvetica', 'bold');
-    pdf.text('EXPEDIENTE OFICIAL DE CERTIFICACIÓN DE PEDIGRÍ & DICTAMEN DE PUREZA GENÉTICA', pageWidth / 2, 27, { align: 'center' });
+    pdf.text(`EXPEDIENTE OFICIAL DE CERTIFICACIÓN • NIVEL ${tierUpper}`, pageWidth / 2, 27, { align: 'center' });
 
     pdf.setTextColor(170, 170, 170);
     pdf.setFont('helvetica', 'normal');
@@ -75,14 +89,14 @@ export function addOfficialDossierPage(
     const cardHeight = 116;
 
     pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(220, 200, 140);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.4);
     pdf.roundedRect(13, cardTop, leftWidth, cardHeight, 2, 2, 'FD');
 
     // Section header
-    pdf.setFillColor(242, 235, 210);
+    pdf.setFillColor(242, 235, 218);
     pdf.roundedRect(13, cardTop, leftWidth, 7, 2, 2, 'F');
-    pdf.setTextColor(80, 50, 10);
+    pdf.setTextColor(60, 45, 20);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8);
     pdf.text('FICHA BIOMÉTRICA & DATOS DE REGISTRO', 13 + leftWidth / 2, cardTop + 5, { align: 'center' });
@@ -91,65 +105,64 @@ export function addOfficialDossierPage(
     let currentY = cardTop + 12;
     const drawField = (label: string, value: string, isHighlight = false) => {
       pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(7);
+      pdf.setFontSize(6.8);
       pdf.setTextColor(110, 100, 90);
       pdf.text(label, 17, currentY);
 
       pdf.setFont('helvetica', isHighlight ? 'bold' : 'normal');
-      pdf.setFontSize(7.5);
-      pdf.setTextColor(isHighlight ? 160 : 30, isHighlight ? 100 : 30, isHighlight ? 15 : 30);
-      pdf.text(value || 'N/D', 60, currentY);
+      pdf.setFontSize(7.2);
+      pdf.setTextColor(isHighlight ? 140 : 30, isHighlight ? 90 : 30, isHighlight ? 20 : 30);
+      pdf.text((value || 'XXX').slice(0, 32), 58, currentY);
 
-      pdf.setDrawColor(240, 235, 225);
+      pdf.setDrawColor(238, 234, 224);
       pdf.setLineWidth(0.2);
-      pdf.line(17, currentY + 1.8, 13 + leftWidth - 4, currentY + 1.8);
+      pdf.line(17, currentY + 1.6, 13 + leftWidth - 4, currentY + 1.6);
 
-      currentY += 8.2;
+      currentY += 7.6;
     };
 
     drawField('Nombre Oficial:', dog.name.toUpperCase(), true);
     drawField('N° de Registro INBR:', dog.regNumber, true);
-    drawField('Microchip ISO:', dog.microchip);
+    drawField('Microchip ISO:', dog.microchip || 'XXX');
     drawField('Raza Reconocida:', `${dog.breed}${dog.variety ? ` (${dog.variety})` : ''}`);
     drawField('Color / Patrón:', dog.color || 'No especificado');
     drawField('Sexo / Género:', dog.gender || 'No registrado');
     drawField('Fecha de Nacimiento:', dog.dob || 'No registrada');
-    drawField('País de Emisión:', dog.country || 'MÉXICO');
+    drawField('DNA / Genética:', dog.dna || 'XXX');
+    drawField('Nivel Certificado:', `NIVEL ${tierUpper}`, true);
     drawField('Criador (Breeder):', dog.breeder || 'Criadero Registrado INBR');
     drawField('Propietario Legal:', dog.owner || 'Propietario Verificado');
-    drawField('Estatus del Registro:', dog.status === 'CHAMPION' ? 'CAMPEÓN INTERNACIONAL' : 'ACTIVO VALIDADO Y OFICIAL', true);
+    drawField('Estatus:', dog.status === 'CHAMPION' ? 'CAMPEÓN INTERNACIONAL' : 'ACTIVO VALIDADO', true);
 
     // RIGHT CARD: Árbol de Linaje Oficial
     const rightX = 127;
     const rightWidth = pageWidth - 140;
 
     pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(220, 200, 140);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.4);
     pdf.roundedRect(rightX, cardTop, rightWidth, cardHeight, 2, 2, 'FD');
 
     // Section header
-    pdf.setFillColor(242, 235, 210);
+    pdf.setFillColor(242, 235, 218);
     pdf.roundedRect(rightX, cardTop, rightWidth, 7, 2, 2, 'F');
-    pdf.setTextColor(80, 50, 10);
+    pdf.setTextColor(60, 45, 20);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8);
     pdf.text('LINAJE GENEALÓGICO CERTIFICADO (ANCESTROS DIRECTOS)', rightX + rightWidth / 2, cardTop + 5, { align: 'center' });
 
-    // Sire & Dam blocks
     const sireName = pedigree?.sire?.name || dog.sire || 'PADRE REGISTRADO';
     const sireReg = pedigree?.sire?.regNumber || dog.sireReg || 'INBR-SIRE-VERIFIED';
     const damName = pedigree?.dam?.name || dog.dam || 'MADRE REGISTRADA';
     const damReg = pedigree?.dam?.regNumber || dog.damReg || 'INBR-DAM-VERIFIED';
 
-    const grandSire1 = pedigree?.sireSire?.name || 'ABUELO PATERNO (Sire Sire)';
-    const grandDam1 = pedigree?.sireDam?.name || 'ABUELA PATERNA (Sire Dam)';
-    const grandSire2 = pedigree?.damSire?.name || 'ABUELO MATERNO (Dam Sire)';
-    const grandDam2 = pedigree?.damDam?.name || 'ABUELA MATERNA (Dam Dam)';
+    const grandSire1 = pedigree?.sireSire?.name || 'ABUELO PATERNO';
+    const grandDam1 = pedigree?.sireDam?.name || 'ABUELA PATERNA';
+    const grandSire2 = pedigree?.damSire?.name || 'ABUELO MATERNO';
+    const grandDam2 = pedigree?.damDam?.name || 'ABUELA MATERNA';
 
     let rY = cardTop + 14;
 
-    // Sire Box
     pdf.setFillColor(248, 246, 240);
     pdf.roundedRect(rightX + 4, rY, rightWidth - 8, 22, 1.5, 1.5, 'F');
     pdf.setFont('helvetica', 'bold');
@@ -167,7 +180,6 @@ export function addOfficialDossierPage(
 
     rY += 25;
 
-    // Dam Box
     pdf.setFillColor(248, 246, 240);
     pdf.roundedRect(rightX + 4, rY, rightWidth - 8, 22, 1.5, 1.5, 'F');
     pdf.setFont('helvetica', 'bold');
@@ -185,10 +197,9 @@ export function addOfficialDossierPage(
 
     rY += 26;
 
-    // Legal / Official declaration text
     pdf.setFillColor(252, 250, 245);
     pdf.roundedRect(rightX + 4, rY, rightWidth - 8, 37, 1.5, 1.5, 'F');
-    pdf.setDrawColor(212, 175, 55);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.3);
     pdf.roundedRect(rightX + 4, rY, rightWidth - 8, 37, 1.5, 1.5, 'S');
 
@@ -200,27 +211,26 @@ export function addOfficialDossierPage(
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6.2);
     pdf.setTextColor(60, 60, 60);
-    const certText = 
+    const certText =
       'La INTERNATIONAL BREEDS REGISTRY (INBR) hace constar que los datos genealógicos contenidos en este reporte han sido debidamente auditados, certificados y rubricados conforme a los protocolos oficiales del registro canino internacional. El ejemplar posee pureza comprobada y trazabilidad hasta la 4ta generación documentada.';
     pdf.text(certText, rightX + 8, rY + 11, { maxWidth: rightWidth - 16, lineHeightFactor: 1.35 });
 
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(6);
     pdf.setTextColor(100, 80, 20);
-    pdf.text('Este documento posee validez oficial INBR. Prohibida su alteración o reproducción no autorizada.', rightX + 8, rY + 32);
+    pdf.text('Documento oficial INBR. Prohibida su alteración o reproducción no autorizada.', rightX + 8, rY + 32);
 
-    // BOTTOM FOOTER: Verificación, Sello Oficial y Firma
+    // BOTTOM FOOTER
     const footerTop = 159;
     const footerHeight = 40;
 
     pdf.setFillColor(18, 16, 12);
     pdf.roundedRect(13, footerTop, pageWidth - 26, footerHeight, 2, 2, 'F');
-    pdf.setDrawColor(212, 175, 55);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.5);
     pdf.roundedRect(13, footerTop, pageWidth - 26, footerHeight, 2, 2, 'S');
 
-    // Column 1: Sello Oficial y Hash Digital
-    pdf.setTextColor(255, 232, 133);
+    pdf.setTextColor(255, 240, 190);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7.5);
     pdf.text('SELLO DIGITAL DE SEGURIDAD INBR', 20, footerTop + 8);
@@ -230,11 +240,10 @@ export function addOfficialDossierPage(
     pdf.setTextColor(190, 190, 190);
     const hashId = `INBR-SHA256-${dog.regNumber.replace(/[^A-Za-z0-9]/g, '')}-${Date.now().toString(36).toUpperCase()}`;
     pdf.text(`Hash Criptográfico: ${hashId}`, 20, footerTop + 14);
-    pdf.text(`Microchip Digital: ${dog.microchip}`, 20, footerTop + 19);
-    pdf.text(`Fecha de Emisión Oficial: ${new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' })}`, 20, footerTop + 24);
-    pdf.text('Estado Oficial: EMITIDO, CERTIFICADO Y REGISTRADO EN EL LIBRO MATRIZ', 20, footerTop + 29);
+    pdf.text(`Microchip Digital: ${dog.microchip} • DNA: ${dog.dna || 'XXX'}`, 20, footerTop + 19);
+    pdf.text(`Emisión: ${new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' })}`, 20, footerTop + 24);
+    pdf.text(`Nivel Certificado: ${tierUpper} • ESTADO: ACTIVO Y VALIDADO`, 20, footerTop + 29);
 
-    // Column 2: Verificación QR
     pdf.setFillColor(255, 255, 255);
     pdf.roundedRect(pageWidth / 2 - 13, footerTop + 4, 26, 26, 1.5, 1.5, 'F');
     if (qrDataUrl) {
@@ -243,72 +252,61 @@ export function addOfficialDossierPage(
       } catch (e) {
         console.warn('Failed to embed QR code into PDF', e);
       }
-    } else {
-      pdf.setTextColor(0, 0, 0);
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(6);
-      pdf.text('VERIFICACIÓN', pageWidth / 2, footerTop + 13, { align: 'center' });
-      pdf.setFontSize(5);
-      pdf.text('QR OFICIAL', pageWidth / 2, footerTop + 18, { align: 'center' });
-      pdf.text('INBR.ORG', pageWidth / 2, footerTop + 23, { align: 'center' });
     }
-    pdf.setTextColor(212, 175, 55);
+    pdf.setTextColor(...tierColor);
     pdf.setFontSize(5.5);
-    pdf.text('Escanear: Valida Microchip', pageWidth / 2, footerTop + 34, { align: 'center' });
+    pdf.text('SCAN ME', pageWidth / 2, footerTop + 34, { align: 'center' });
 
-    // Column 3: Firma Oficial Presidente / CEO INBR
     const signX = pageWidth - 70;
-    pdf.setDrawColor(212, 175, 55);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.4);
     pdf.line(signX, footerTop + 23, pageWidth - 20, footerTop + 23);
 
-    pdf.setTextColor(255, 232, 133);
+    pdf.setTextColor(255, 240, 190);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8);
-    pdf.text('Jonathan García', signX + 25, footerTop + 28, { align: 'center' });
+    pdf.text('Jonathan Garcia', signX + 25, footerTop + 28, { align: 'center' });
 
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6);
     pdf.setTextColor(190, 190, 190);
-    pdf.text('Presidente / CEO INBR', signX + 25, footerTop + 33, { align: 'center' });
+    pdf.text('Presidente INBR', signX + 25, footerTop + 33, { align: 'center' });
     pdf.text('Registro Oficial #INBR-CEO-001', signX + 25, footerTop + 37, { align: 'center' });
-
   } else {
     // ==========================================
     // PORTRAIT LAYOUT (210 x 297 mm)
     // ==========================================
     pdf.setFillColor(18, 16, 12);
     pdf.roundedRect(12, 12, pageWidth - 24, 22, 2, 2, 'F');
-    pdf.setDrawColor(212, 175, 55);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.6);
     pdf.line(14, 33, pageWidth - 14, 33);
 
-    pdf.setTextColor(255, 232, 133);
+    pdf.setTextColor(255, 240, 190);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(12);
     pdf.text('INTERNATIONAL BREEDS REGISTRY (INBR)', pageWidth / 2, 20, { align: 'center' });
 
-    pdf.setTextColor(212, 175, 55);
+    pdf.setTextColor(...tierColor);
     pdf.setFontSize(7);
     pdf.setFont('helvetica', 'bold');
-    pdf.text('EXPEDIENTE OFICIAL DE CERTIFICACIÓN DE PEDIGRÍ', pageWidth / 2, 26, { align: 'center' });
+    pdf.text(`EXPEDIENTE OFICIAL DE CERTIFICACIÓN • NIVEL ${tierUpper}`, pageWidth / 2, 26, { align: 'center' });
 
     pdf.setTextColor(170, 170, 170);
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6);
     pdf.text('Libro Oficial INBR • Reconocimiento Genealógico Internacional', pageWidth / 2, 30, { align: 'center' });
 
-    // Ficha Biométrica (Full Width)
     const cardTop = 38;
     const cardWidth = pageWidth - 24;
     pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(220, 200, 140);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.4);
-    pdf.roundedRect(12, cardTop, cardWidth, 90, 2, 2, 'FD');
+    pdf.roundedRect(12, cardTop, cardWidth, 95, 2, 2, 'FD');
 
-    pdf.setFillColor(242, 235, 210);
+    pdf.setFillColor(242, 235, 218);
     pdf.roundedRect(12, cardTop, cardWidth, 7, 2, 2, 'F');
-    pdf.setTextColor(80, 50, 10);
+    pdf.setTextColor(60, 45, 20);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8);
     pdf.text('FICHA BIOMÉTRICA & DATOS DE REGISTRO CANINO', pageWidth / 2, cardTop + 5, { align: 'center' });
@@ -322,37 +320,37 @@ export function addOfficialDossierPage(
 
       pdf.setFont('helvetica', isH ? 'bold' : 'normal');
       pdf.setFontSize(7.5);
-      pdf.setTextColor(isH ? 160 : 30, isH ? 100 : 30, isH ? 15 : 30);
-      pdf.text(value || 'N/D', 65, currentY);
+      pdf.setTextColor(isH ? 140 : 30, isH ? 90 : 30, isH ? 20 : 30);
+      pdf.text((value || 'XXX').slice(0, 44), 65, currentY);
 
       pdf.setDrawColor(240, 235, 225);
       pdf.setLineWidth(0.2);
-      pdf.line(16, currentY + 1.8, pageWidth - 16, currentY + 1.8);
+      pdf.line(16, currentY + 1.6, pageWidth - 16, currentY + 1.6);
 
-      currentY += 7.2;
+      currentY += 6.9;
     };
 
     drawPField('Nombre Oficial:', dog.name.toUpperCase(), true);
     drawPField('N° de Registro INBR:', dog.regNumber, true);
-    drawPField('Microchip ISO:', dog.microchip);
+    drawPField('Microchip ISO:', dog.microchip || 'XXX');
     drawPField('Raza Reconocida:', `${dog.breed}${dog.variety ? ` (${dog.variety})` : ''}`);
     drawPField('Color / Patrón:', dog.color || 'No especificado');
     drawPField('Sexo / Género:', dog.gender || 'No registrado');
     drawPField('Fecha de Nacimiento:', dog.dob || 'No registrada');
-    drawPField('País de Emisión:', dog.country || 'MÉXICO');
+    drawPField('DNA / Genética:', dog.dna || 'XXX');
+    drawPField('Nivel Certificado:', `NIVEL ${tierUpper}`, true);
     drawPField('Criador (Breeder):', dog.breeder || 'Criadero Registrado INBR');
     drawPField('Propietario Legal:', dog.owner || 'Propietario Verificado');
 
-    // Linaje Box (Portrait)
-    const linajeTop = 132;
+    const linajeTop = 136;
     pdf.setFillColor(255, 255, 255);
-    pdf.setDrawColor(220, 200, 140);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.4);
-    pdf.roundedRect(12, linajeTop, cardWidth, 80, 2, 2, 'FD');
+    pdf.roundedRect(12, linajeTop, cardWidth, 76, 2, 2, 'FD');
 
-    pdf.setFillColor(242, 235, 210);
+    pdf.setFillColor(242, 235, 218);
     pdf.roundedRect(12, linajeTop, cardWidth, 7, 2, 2, 'F');
-    pdf.setTextColor(80, 50, 10);
+    pdf.setTextColor(60, 45, 20);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8);
     pdf.text('LINAJE GENEALÓGICO CERTIFICADO (ANCESTROS DIRECTOS)', pageWidth / 2, linajeTop + 5, { align: 'center' });
@@ -360,9 +358,8 @@ export function addOfficialDossierPage(
     const sireName = pedigree?.sire?.name || dog.sire || 'PADRE REGISTRADO';
     const damName = pedigree?.dam?.name || dog.dam || 'MADRE REGISTRADA';
 
-    // Sire Box
     pdf.setFillColor(248, 246, 240);
-    pdf.roundedRect(16, linajeTop + 11, cardWidth - 8, 18, 1.5, 1.5, 'F');
+    pdf.roundedRect(16, linajeTop + 11, cardWidth - 8, 17, 1.5, 1.5, 'F');
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(6.5);
     pdf.setTextColor(140, 107, 31);
@@ -371,47 +368,44 @@ export function addOfficialDossierPage(
     pdf.setTextColor(20, 20, 20);
     pdf.text(sireName, 20, linajeTop + 22);
 
-    // Dam Box
     pdf.setFillColor(248, 246, 240);
-    pdf.roundedRect(16, linajeTop + 32, cardWidth - 8, 18, 1.5, 1.5, 'F');
+    pdf.roundedRect(16, linajeTop + 31, cardWidth - 8, 17, 1.5, 1.5, 'F');
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(6.5);
     pdf.setTextColor(140, 107, 31);
-    pdf.text('MADRE / DAM (GEN 1):', 20, linajeTop + 37);
+    pdf.text('MADRE / DAM (GEN 1):', 20, linajeTop + 36);
     pdf.setFontSize(8);
     pdf.setTextColor(20, 20, 20);
-    pdf.text(damName, 20, linajeTop + 43);
+    pdf.text(damName, 20, linajeTop + 42);
 
-    // Dictamen Box
     pdf.setFillColor(252, 250, 245);
-    pdf.roundedRect(16, linajeTop + 53, cardWidth - 8, 23, 1.5, 1.5, 'F');
-    pdf.setDrawColor(212, 175, 55);
+    pdf.roundedRect(16, linajeTop + 51, cardWidth - 8, 22, 1.5, 1.5, 'F');
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.3);
-    pdf.roundedRect(16, linajeTop + 53, cardWidth - 8, 23, 1.5, 1.5, 'S');
+    pdf.roundedRect(16, linajeTop + 51, cardWidth - 8, 22, 1.5, 1.5, 'S');
 
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(6.5);
     pdf.setTextColor(140, 107, 31);
-    pdf.text('DICTAMEN OFICIAL:', 20, linajeTop + 58);
+    pdf.text('DICTAMEN OFICIAL:', 20, linajeTop + 56);
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6);
     pdf.setTextColor(60, 60, 60);
     pdf.text(
       'La INBR hace constar que los datos de linaje aquí certificados han sido debidamente auditados y rubricados. Pureza comprobada conforme a la genealogía internacional oficial.',
       20,
-      linajeTop + 63,
+      linajeTop + 61,
       { maxWidth: cardWidth - 16, lineHeightFactor: 1.3 }
     );
 
-    // Footer Box (Portrait)
     const pFooterTop = 216;
     pdf.setFillColor(18, 16, 12);
     pdf.roundedRect(12, pFooterTop, cardWidth, 68, 2, 2, 'F');
-    pdf.setDrawColor(212, 175, 55);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.5);
     pdf.roundedRect(12, pFooterTop, cardWidth, 68, 2, 2, 'S');
 
-    pdf.setTextColor(255, 232, 133);
+    pdf.setTextColor(255, 240, 190);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8);
     pdf.text('SELLO DIGITAL DE SEGURIDAD INBR', 18, pFooterTop + 10);
@@ -421,8 +415,8 @@ export function addOfficialDossierPage(
     pdf.setTextColor(190, 190, 190);
     const hashId = `INBR-SHA256-${dog.regNumber.replace(/[^A-Za-z0-9]/g, '')}-${Date.now().toString(36).toUpperCase()}`;
     pdf.text(`Hash Criptográfico: ${hashId}`, 18, pFooterTop + 17);
-    pdf.text(`Microchip: ${dog.microchip}`, 18, pFooterTop + 23);
-    pdf.text(`Emisión Oficial: ${new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' })}`, 18, pFooterTop + 29);
+    pdf.text(`Microchip: ${dog.microchip} • DNA: ${dog.dna || 'XXX'}`, 18, pFooterTop + 23);
+    pdf.text(`Emisión: ${new Date().toLocaleDateString('es-MX', { year: 'numeric', month: 'long', day: 'numeric' })} • Nivel ${tierUpper}`, 18, pFooterTop + 29);
 
     if (qrDataUrl) {
       pdf.setFillColor(255, 255, 255);
@@ -432,61 +426,76 @@ export function addOfficialDossierPage(
       } catch (e) {
         console.warn('Failed to embed QR code into portrait PDF', e);
       }
-      pdf.setTextColor(212, 175, 55);
-      pdf.setFontSize(5);
-      pdf.text('Valida Microchip ISO', pageWidth - 31, pFooterTop + 37, { align: 'center' });
+      pdf.setTextColor(...tierColor);
+      pdf.setFontSize(5.5);
+      pdf.text('SCAN ME', pageWidth - 31, pFooterTop + 37, { align: 'center' });
     }
 
-    // Signatures in Portrait
-    pdf.setDrawColor(212, 175, 55);
+    pdf.setDrawColor(...tierColor);
     pdf.setLineWidth(0.4);
     pdf.line(pageWidth / 2 - 40, pFooterTop + 48, pageWidth / 2 + 40, pFooterTop + 48);
 
-    pdf.setTextColor(255, 232, 133);
+    pdf.setTextColor(255, 240, 190);
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(8.5);
-    pdf.text('Jonathan García', pageWidth / 2, pFooterTop + 54, { align: 'center' });
+    pdf.text('Jonathan Garcia', pageWidth / 2, pFooterTop + 54, { align: 'center' });
 
     pdf.setFont('helvetica', 'normal');
     pdf.setFontSize(6.5);
     pdf.setTextColor(190, 190, 190);
-    pdf.text('Presidente / CEO INBR • Registro Oficial #INBR-CEO-001', pageWidth / 2, pFooterTop + 60, { align: 'center' });
+    pdf.text('Presidente INBR • Registro Oficial #INBR-CEO-001', pageWidth / 2, pFooterTop + 60, { align: 'center' });
   }
 }
 
 /**
- * Main PDF Generation Engine for INBR Pedigrees
+ * Safely converts an HTMLCanvasElement to a lossless PNG (crisp typography/borders) with JPEG fallback
  */
-/**
- * Safely converts an HTMLCanvasElement to a base64 Data URL, handling tainted canvases gracefully
- */
-export function safeCanvasToDataUrl(canvas: HTMLCanvasElement): string | null {
+export function safeCanvasToDataUrl(canvas: HTMLCanvasElement): { dataUrl: string; format: 'PNG' | 'JPEG' } | null {
   try {
-    return canvas.toDataURL('image/jpeg', 0.96);
+    return { dataUrl: canvas.toDataURL('image/png'), format: 'PNG' };
   } catch (err) {
-    console.warn('Canvas export failed or canvas tainted, trying image/png fallback:', err);
+    console.warn('PNG export failed, falling back to JPEG:', err);
     try {
-      return canvas.toDataURL('image/png');
+      return { dataUrl: canvas.toDataURL('image/jpeg', 0.98), format: 'JPEG' };
     } catch (secondErr) {
-      console.warn('Canvas strictly tainted by external origin, generating safe blank white canvas:', secondErr);
+      console.warn('Canvas strictly tainted, generating blank safe canvas:', secondErr);
       try {
         const fallback = document.createElement('canvas');
-        fallback.width = canvas.width || 800;
-        fallback.height = canvas.height || 1130;
+        fallback.width = canvas.width || 1120;
+        fallback.height = canvas.height || 1584;
         const ctx = fallback.getContext('2d');
         if (ctx) {
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, fallback.width, fallback.height);
           ctx.fillStyle = '#000000';
-          ctx.font = 'bold 24px sans-serif';
-          ctx.fillText('Certificado Oficial INBR', 40, 60);
+          ctx.font = 'bold 28px sans-serif';
+          ctx.fillText('Certificado Oficial INBR', 60, 90);
         }
-        return fallback.toDataURL('image/jpeg', 0.9);
+        return { dataUrl: fallback.toDataURL('image/png'), format: 'PNG' };
       } catch {
         return null;
       }
     }
   }
+}
+
+function addCanvasProportionallyToPdf(
+  pdf: jsPDF,
+  canvas: HTMLCanvasElement,
+  pageWidth: number,
+  pageHeight: number
+): boolean {
+  const encoded = safeCanvasToDataUrl(canvas);
+  if (!encoded) return false;
+  const cw = Math.max(1, canvas.width);
+  const ch = Math.max(1, canvas.height);
+  const scale = Math.min(pageWidth / cw, pageHeight / ch);
+  const drawW = cw * scale;
+  const drawH = ch * scale;
+  const offsetX = (pageWidth - drawW) / 2;
+  const offsetY = (pageHeight - drawH) / 2;
+  pdf.addImage(encoded.dataUrl, encoded.format, offsetX, offsetY, drawW, drawH, undefined, 'FAST');
+  return true;
 }
 
 export async function generatePedigreePdf({
@@ -501,7 +510,7 @@ export async function generatePedigreePdf({
 }: GeneratePdfOptions): Promise<string> {
   const isVert = orientation === 'vertical';
 
-  onProgress?.('Iniciando motor de exportación PDF...');
+  onProgress?.('Iniciando motor de exportación PDF en Alta Definición (300 DPI)...');
 
   const pdf = new jsPDF({
     orientation: isVert ? 'portrait' : 'landscape',
@@ -513,7 +522,6 @@ export async function generatePedigreePdf({
   const pdfWidth = isVert ? 210 : 297;
   const pdfHeight = isVert ? 297 : 210;
 
-  // Set official document metadata
   pdf.setProperties({
     title: `Certificado Oficial de Pedigree - ${dog.name} (${dog.regNumber})`,
     subject: `Registro Genealógico Internacional INBR - ${dog.breed}`,
@@ -526,60 +534,49 @@ export async function generatePedigreePdf({
 
   // 1. CAPTURE FRONT IF REQUESTED
   if (targetMode === 'front' || targetMode === 'both' || targetMode === 'dossier') {
-    onProgress?.('Capturando Frente Oficial del Certificado...');
+    onProgress?.('Renderizando Frente Oficial en alta resolución (PNG sin pérdida)...');
     try {
       const frontCanvas = await captureFrontCanvas();
-      const frontImg = safeCanvasToDataUrl(frontCanvas);
-
-      if (frontImg) {
-        if (pageIndex > 0) {
-          pdf.addPage('a4', isVert ? 'portrait' : 'landscape');
-        }
-        pdf.addImage(frontImg, 'JPEG', 0, 0, pdfWidth, pdfHeight, undefined, 'SLOW');
+      if (pageIndex > 0) {
+        pdf.addPage('a4', isVert ? 'portrait' : 'landscape');
+      }
+      if (addCanvasProportionallyToPdf(pdf, frontCanvas, pdfWidth, pdfHeight)) {
         pageIndex++;
       }
     } catch (frontErr) {
-      console.warn('Error capturing front canvas, using vector fallback:', frontErr);
+      console.warn('Error capturing front canvas:', frontErr);
     }
   }
 
   // 2. CAPTURE BACK (GENOGRAM) IF REQUESTED
   if (targetMode === 'back' || targetMode === 'both' || targetMode === 'dossier') {
-    onProgress?.('Capturando Genograma Oficial (4 Generaciones)...');
+    onProgress?.('Renderizando Genograma Oficial en alta resolución...');
     try {
       const backCanvas = await captureBackCanvas();
-      const backImg = safeCanvasToDataUrl(backCanvas);
-
-      if (backImg) {
-        if (pageIndex > 0) {
-          pdf.addPage('a4', isVert ? 'portrait' : 'landscape');
-        }
-        pdf.addImage(backImg, 'JPEG', 0, 0, pdfWidth, pdfHeight, undefined, 'SLOW');
+      if (pageIndex > 0) {
+        pdf.addPage('a4', isVert ? 'portrait' : 'landscape');
+      }
+      if (addCanvasProportionallyToPdf(pdf, backCanvas, pdfWidth, pdfHeight)) {
         pageIndex++;
       }
     } catch (backErr) {
-      console.warn('Error capturing back canvas, using vector fallback:', backErr);
+      console.warn('Error capturing back canvas:', backErr);
     }
   }
 
   // 3. CAPTURE LITTER SHEET IF REQUESTED
-  if (targetMode === 'litter') {
-    if (captureLitterCanvas) {
-      onProgress?.('Capturando Registro Oficial de Camada...');
-      try {
-        const litterCanvas = await captureLitterCanvas();
-        const litterImg = safeCanvasToDataUrl(litterCanvas);
-
-        if (litterImg) {
-          if (pageIndex > 0) {
-            pdf.addPage('a4', isVert ? 'portrait' : 'landscape');
-          }
-          pdf.addImage(litterImg, 'JPEG', 0, 0, pdfWidth, pdfHeight, undefined, 'SLOW');
-          pageIndex++;
-        }
-      } catch (litterErr) {
-        console.warn('Error capturing litter canvas:', litterErr);
+  if (targetMode === 'litter' && captureLitterCanvas) {
+    onProgress?.('Renderizando Acta Oficial de Camada...');
+    try {
+      const litterCanvas = await captureLitterCanvas();
+      if (pageIndex > 0) {
+        pdf.addPage('a4', isVert ? 'portrait' : 'landscape');
       }
+      if (addCanvasProportionallyToPdf(pdf, litterCanvas, pdfWidth, pdfHeight)) {
+        pageIndex++;
+      }
+    } catch (litterErr) {
+      console.warn('Error capturing litter canvas:', litterErr);
     }
   }
 
@@ -597,7 +594,7 @@ export async function generatePedigreePdf({
   }
 
   // 5. FINALIZE AND SAVE
-  onProgress?.('Compilando archivo PDF final y optimizando sellos de seguridad...');
+  onProgress?.('Guardando archivo PDF final...');
   const cleanReg = dog.regNumber.replace(/[^a-zA-Z0-9_-]/g, '_');
   const suffix =
     targetMode === 'dossier'

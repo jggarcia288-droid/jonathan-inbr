@@ -14,10 +14,12 @@ export const ContactSection: React.FC = () => {
   const [sendError, setSendError] = useState<string | null>(null);
   const [isSent, setIsSent] = useState(false);
   const [emailSentDirectly, setEmailSentDirectly] = useState(false);
+  const [emailErrorDetail, setEmailErrorDetail] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSendError(null);
+    setEmailErrorDetail(null);
     setIsSending(true);
     try {
       const res = await fetch('/api/contact/submit', {
@@ -31,6 +33,7 @@ export const ContactSection: React.FC = () => {
         return;
       }
       setEmailSentDirectly(Boolean(json.emailSent));
+      setEmailErrorDetail(json.emailError || null);
       setIsSent(true);
     } catch {
       setSendError('Error de conexión al enviar el mensaje. Puedes escribirnos directamente a inbr.oficial@gmail.com.');
@@ -202,8 +205,13 @@ export const ContactSection: React.FC = () => {
                 <p className="text-xs text-neutral-300 max-w-sm mx-auto">
                   {emailSentDirectly
                     ? 'Tu mensaje fue enviado directamente al correo inbr.oficial@gmail.com y canalizado al panel de administración.'
-                    : 'Hemos registrado tu consulta en el sistema oficial INBR. También puedes abrir una copia directa a inbr.oficial@gmail.com abajo.'}
+                    : 'Tu consulta quedó guardada en el panel de administración INBR, pero el envío automático al correo está pendiente de credenciales en el servidor.'}
                 </p>
+                {!emailSentDirectly && emailErrorDetail && (
+                  <p className="text-[10px] font-mono text-amber-300/90 max-w-sm mx-auto bg-amber-950/50 border border-amber-500/40 rounded-lg p-2">
+                    {emailErrorDetail}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-3">
                   <a
                     href={`mailto:inbr.oficial@gmail.com?subject=${encodeURIComponent(formData.subject || 'Consulta INBR')}&body=${encodeURIComponent(`Nombre: ${formData.name}\nCorreo: ${formData.email}\n\n${formData.message}`)}`}

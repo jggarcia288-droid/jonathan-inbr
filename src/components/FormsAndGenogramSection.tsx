@@ -396,11 +396,12 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submittedFolios, setSubmittedFolios] = useState<Record<string, string>>({});
   const [emailSentMap, setEmailSentMap] = useState<Record<string, boolean>>({});
+  const [emailErrorMap, setEmailErrorMap] = useState<Record<string, string>>({});
 
   // Helper to add a puppy
   const handleAddPuppy = () => {
     if (puppiesList.length >= 12) {
-      alert('El formato oficial contempla hasta 12 cachorros por registro.');
+      setSubmitError('El formato oficial contempla hasta 12 cachorros por registro.');
       return;
     }
     const nextIdx = puppiesList.length + 1;
@@ -454,6 +455,9 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
         setSubmittedFolios((prev) => ({ ...prev, f1: res.trackingFolio! }));
       }
       setEmailSentMap((prev) => ({ ...prev, f1: Boolean(res.emailSent) }));
+      if (res.emailError) {
+        setEmailErrorMap((prev) => ({ ...prev, f1: res.emailError! }));
+      }
       setF1Submitted(true);
       onTramiteSubmitted?.({
         procedureType: 'f1',
@@ -508,6 +512,9 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
         setSubmittedFolios((prev) => ({ ...prev, permanent: res.trackingFolio! }));
       }
       setEmailSentMap((prev) => ({ ...prev, permanent: Boolean(res.emailSent) }));
+      if (res.emailError) {
+        setEmailErrorMap((prev) => ({ ...prev, permanent: res.emailError! }));
+      }
       setPermanentSubmitted(true);
       onTramiteSubmitted?.({
         procedureType: 'permanent',
@@ -571,6 +578,9 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
         setSubmittedFolios((prev) => ({ ...prev, homologation: res.trackingFolio! }));
       }
       setEmailSentMap((prev) => ({ ...prev, homologation: Boolean(res.emailSent) }));
+      if (res.emailError) {
+        setEmailErrorMap((prev) => ({ ...prev, homologation: res.emailError! }));
+      }
       setHomoSubmitted(true);
       onTramiteSubmitted?.({
         procedureType: 'homologation',
@@ -638,6 +648,9 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
         setSubmittedFolios((prev) => ({ ...prev, litter: res.trackingFolio! }));
       }
       setEmailSentMap((prev) => ({ ...prev, litter: Boolean(res.emailSent) }));
+      if (res.emailError) {
+        setEmailErrorMap((prev) => ({ ...prev, litter: res.emailError! }));
+      }
       setLitterSubmitted(true);
       onTramiteSubmitted?.({
         procedureType: 'litter',
@@ -725,6 +738,9 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
         setSubmittedFolios((prev) => ({ ...prev, owner_change: res.trackingFolio! }));
       }
       setEmailSentMap((prev) => ({ ...prev, owner_change: Boolean(res.emailSent) }));
+      if (res.emailError) {
+        setEmailErrorMap((prev) => ({ ...prev, owner_change: res.emailError! }));
+      }
       setOwnerChangeSubmitted(true);
       onTramiteSubmitted?.({
         procedureType: 'owner_change',
@@ -1403,13 +1419,19 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                   </div>
                 )}
                 <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
-                  Tu expediente ha sido guardado en el Panel de Administración bajo el nombre <strong className="text-white">{f1Data.dogName}</strong> con todas las fotografías adjuntas y comprobante bancario.{' '}
-                  {emailSentMap.f1 ? (
-                    <span className="text-emerald-300 font-semibold">Copia enviada automáticamente a {INBR_OFFICIAL_EMAIL}.</span>
-                  ) : (
-                    <span className="text-amber-300 font-semibold">También puedes enviar una copia directa a {INBR_OFFICIAL_EMAIL} con el botón inferior.</span>
-                  )}
+                  Tu expediente ha sido guardado en el Panel de Administración bajo el nombre <strong className="text-white">{f1Data.dogName}</strong> con todas las fotografías adjuntas y comprobante bancario.
                 </p>
+                {emailSentMap.f1 ? (
+                  <div className="max-w-md mx-auto p-2.5 rounded-xl bg-emerald-900/40 border border-emerald-500/50 text-[11px] text-emerald-200 font-semibold">
+                    Copia enviada automáticamente al correo {INBR_OFFICIAL_EMAIL}.
+                  </div>
+                ) : (
+                  <div className="max-w-md mx-auto p-3 rounded-xl bg-amber-950/60 border border-amber-500/60 text-[11px] text-amber-200 space-y-1">
+                    <div className="font-bold text-amber-300">Guardado en Bandeja INBR (Correo automático pendiente en el servidor)</div>
+                    <div>Tu solicitud ya quedó registrada en el Panel Maestro, pero el servidor aún no tiene credenciales SMTP/Resend activas para enviarla directo a {INBR_OFFICIAL_EMAIL}. Usa el botón inferior para mandar copia desde tu correo.</div>
+                    {emailErrorMap.f1 && <div className="text-[10px] font-mono text-amber-300/80">{emailErrorMap.f1}</div>}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <button
                     onClick={handleDownloadFilledF1Pdf}
@@ -1786,13 +1808,19 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                   </div>
                 )}
                 <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
-                  El expediente de <strong className="text-white">{permanentData.dogName}</strong> quedó guardado en línea y vinculado con los folios de progenitores ({permanentData.sireReg || 'N/A'} y {permanentData.damReg || 'N/A'}).{' '}
-                  {emailSentMap.permanent ? (
-                    <span className="text-emerald-300 font-semibold">Copia enviada automáticamente a {INBR_OFFICIAL_EMAIL}.</span>
-                  ) : (
-                    <span className="text-amber-300 font-semibold">Puedes enviar respaldo directo a {INBR_OFFICIAL_EMAIL} usando el botón inferior.</span>
-                  )}
+                  El expediente de <strong className="text-white">{permanentData.dogName}</strong> quedó guardado en línea y vinculado con los folios de progenitores ({permanentData.sireReg || 'N/A'} y {permanentData.damReg || 'N/A'}).
                 </p>
+                {emailSentMap.permanent ? (
+                  <div className="max-w-md mx-auto p-2.5 rounded-xl bg-emerald-900/40 border border-emerald-500/50 text-[11px] text-emerald-200 font-semibold">
+                    Copia enviada automáticamente al correo {INBR_OFFICIAL_EMAIL}.
+                  </div>
+                ) : (
+                  <div className="max-w-md mx-auto p-3 rounded-xl bg-amber-950/60 border border-amber-500/60 text-[11px] text-amber-200 space-y-1">
+                    <div className="font-bold text-amber-300">Guardado en Bandeja INBR (Correo automático pendiente en el servidor)</div>
+                    <div>Tu trámite ya quedó guardado en el Panel Maestro, pero el servidor aún no tiene credenciales SMTP/Resend activas para enviarlo directo a {INBR_OFFICIAL_EMAIL}. Usa el botón inferior para mandar copia desde tu correo.</div>
+                    {emailErrorMap.permanent && <div className="text-[10px] font-mono text-amber-300/80">{emailErrorMap.permanent}</div>}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <button
                     onClick={handleDownloadFilledPermanentPdf}
@@ -2190,13 +2218,19 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                   </div>
                 )}
                 <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
-                  Los datos del ejemplar <strong className="text-white">{homoData.dogName}</strong> ({homoData.originalClub}: {homoData.originalReg}) y su certificado previo fueron guardados para validación oficial INBR.{' '}
-                  {emailSentMap.homologation ? (
-                    <span className="text-emerald-300 font-semibold">Copia enviada automáticamente a {INBR_OFFICIAL_EMAIL}.</span>
-                  ) : (
-                    <span className="text-amber-300 font-semibold">Puedes enviar respaldo directo a {INBR_OFFICIAL_EMAIL} usando el botón inferior.</span>
-                  )}
+                  Los datos del ejemplar <strong className="text-white">{homoData.dogName}</strong> ({homoData.originalClub}: {homoData.originalReg}) y su certificado previo fueron guardados para validación oficial INBR.
                 </p>
+                {emailSentMap.homologation ? (
+                  <div className="max-w-md mx-auto p-2.5 rounded-xl bg-emerald-900/40 border border-emerald-500/50 text-[11px] text-emerald-200 font-semibold">
+                    Copia enviada automáticamente al correo {INBR_OFFICIAL_EMAIL}.
+                  </div>
+                ) : (
+                  <div className="max-w-md mx-auto p-3 rounded-xl bg-amber-950/60 border border-amber-500/60 text-[11px] text-amber-200 space-y-1">
+                    <div className="font-bold text-amber-300">Guardado en Bandeja INBR (Correo automático pendiente en el servidor)</div>
+                    <div>Tu homologación ya quedó registrada en el Panel Maestro, pero el servidor aún no tiene credenciales SMTP/Resend activas para enviarla directo a {INBR_OFFICIAL_EMAIL}. Usa el botón inferior para mandar copia desde tu correo.</div>
+                    {emailErrorMap.homologation && <div className="text-[10px] font-mono text-amber-300/80">{emailErrorMap.homologation}</div>}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <button
                     onClick={handleDownloadFilledHomoPdf}
@@ -2848,13 +2882,19 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                   </div>
                 )}
                 <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
-                  Se ha registrado en línea la camada de {puppiesList.length} cachorros ({litterData.totalMales} machos, {litterData.totalFemales} hembras) con padre {litterData.fatherName || litterData.fatherInbr} y madre {litterData.motherName || litterData.motherInbr}.{' '}
-                  {emailSentMap.litter ? (
-                    <span className="text-emerald-300 font-semibold">Copia enviada automáticamente a {INBR_OFFICIAL_EMAIL}.</span>
-                  ) : (
-                    <span className="text-amber-300 font-semibold">Puedes enviar respaldo directo a {INBR_OFFICIAL_EMAIL} usando el botón inferior.</span>
-                  )}
+                  Se ha registrado en línea la camada de {puppiesList.length} cachorros ({litterData.totalMales} machos, {litterData.totalFemales} hembras) con padre {litterData.fatherName || litterData.fatherInbr} y madre {litterData.motherName || litterData.motherInbr}.
                 </p>
+                {emailSentMap.litter ? (
+                  <div className="max-w-md mx-auto p-2.5 rounded-xl bg-emerald-900/40 border border-emerald-500/50 text-[11px] text-emerald-200 font-semibold">
+                    Copia enviada automáticamente al correo {INBR_OFFICIAL_EMAIL}.
+                  </div>
+                ) : (
+                  <div className="max-w-md mx-auto p-3 rounded-xl bg-amber-950/60 border border-amber-500/60 text-[11px] text-amber-200 space-y-1">
+                    <div className="font-bold text-amber-300">Guardado en Bandeja INBR (Correo automático pendiente en el servidor)</div>
+                    <div>Tu acta de camada ya quedó guardada en el Panel Maestro, pero el servidor aún no tiene credenciales SMTP/Resend activas para enviarla directo a {INBR_OFFICIAL_EMAIL}. Usa el botón inferior para mandar copia desde tu correo.</div>
+                    {emailErrorMap.litter && <div className="text-[10px] font-mono text-amber-300/80">{emailErrorMap.litter}</div>}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <button
                     onClick={handleDownloadFilledLitterPdf}
@@ -3140,13 +3180,19 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                   </div>
                 )}
                 <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
-                  Se registró la solicitud de traspaso para <strong className="text-white">{ownerChangeData.dogName}</strong> ({ownerChangeData.regNumber}) a favor de <strong className="text-[#FFE885]">{ownerChangeData.newOwnerName}</strong>.{' '}
-                  {emailSentMap.owner_change ? (
-                    <span className="text-emerald-300 font-semibold">Copia enviada automáticamente a {INBR_OFFICIAL_EMAIL}.</span>
-                  ) : (
-                    <span className="text-amber-300 font-semibold">Puedes enviar respaldo directo a {INBR_OFFICIAL_EMAIL} usando el botón inferior.</span>
-                  )}
+                  Se registró la solicitud de traspaso para <strong className="text-white">{ownerChangeData.dogName}</strong> ({ownerChangeData.regNumber}) a favor de <strong className="text-[#FFE885]">{ownerChangeData.newOwnerName}</strong>.
                 </p>
+                {emailSentMap.owner_change ? (
+                  <div className="max-w-md mx-auto p-2.5 rounded-xl bg-emerald-900/40 border border-emerald-500/50 text-[11px] text-emerald-200 font-semibold">
+                    Copia enviada automáticamente al correo {INBR_OFFICIAL_EMAIL}.
+                  </div>
+                ) : (
+                  <div className="max-w-md mx-auto p-3 rounded-xl bg-amber-950/60 border border-amber-500/60 text-[11px] text-amber-200 space-y-1">
+                    <div className="font-bold text-amber-300">Guardado en Bandeja INBR (Correo automático pendiente en el servidor)</div>
+                    <div>Tu cambio de propietario ya quedó guardado en el Panel Maestro, pero el servidor aún no tiene credenciales SMTP/Resend activas para enviarlo directo a {INBR_OFFICIAL_EMAIL}. Usa el botón inferior para mandar copia desde tu correo.</div>
+                    {emailErrorMap.owner_change && <div className="text-[10px] font-mono text-amber-300/80">{emailErrorMap.owner_change}</div>}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <a
                     href={`mailto:${INBR_OFFICIAL_EMAIL}?subject=${encodeURIComponent(`Cambio de Propietario INBR - ${ownerChangeData.dogName} (${submittedFolios.owner_change || 'Nuevo'})`)}&body=${encodeURIComponent(`Folio: ${submittedFolios.owner_change || 'En línea'}\nTrámite: Cambio de Propietario\nEjemplar: ${ownerChangeData.dogName}\nRegistro: ${ownerChangeData.regNumber}\nPropietario Anterior: ${ownerChangeData.previousOwner}\nNuevo Propietario: ${ownerChangeData.newOwnerName}\nTeléfono: ${ownerChangeData.newOwnerPhone}\nEmail: ${ownerChangeData.newOwnerEmail}`)}`}

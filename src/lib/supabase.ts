@@ -741,8 +741,24 @@ export interface OnlineTramiteRecord {
   attachments: Record<string, string>;
   status: 'RECIBIDO' | 'EN_REVISION' | 'APROBADO' | 'RECHAZADO';
   adminNotes?: string;
+  emailSent?: boolean;
+  emailRecipient?: string;
+  emailError?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EmailDispatchStatus {
+  configured: boolean;
+  hasResend: boolean;
+  hasSmtp: boolean;
+  provider: string;
+  recipients: string[];
+  primaryRecipient: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  missingVars?: string[];
+  error?: string;
 }
 
 export async function uploadTramiteAttachment(
@@ -801,7 +817,7 @@ export async function submitOnlineTramite(payload: {
   formPayload: Record<string, any>;
   files?: Record<string, File | null | undefined>;
   extraAttachments?: Record<string, string | null | undefined>;
-}): Promise<{ success: boolean; trackingFolio?: string; item?: OnlineTramiteRecord; emailSent?: boolean; emailRecipient?: string; error?: string }> {
+}): Promise<{ success: boolean; trackingFolio?: string; item?: OnlineTramiteRecord; emailSent?: boolean; emailRecipient?: string; emailError?: string; error?: string }> {
   try {
     const uploadedAttachments: Record<string, string> = {};
     if (payload.extraAttachments) {
@@ -842,6 +858,7 @@ export async function submitOnlineTramite(payload: {
         item: json.item,
         emailSent: Boolean(json.emailSent),
         emailRecipient: json.emailRecipient,
+        emailError: json.emailError,
       };
     }
     return { success: false, error: json?.error || 'No se pudo enviar el trámite en línea.' };
@@ -887,6 +904,63 @@ export async function updateOnlineTramiteStatus(
     return { success: Boolean(json?.success), items: json?.items, error: json?.error };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Error actualizando estado' };
+  }
+}
+
+export async function fetchEmailDispatchStatus(): Promise<EmailDispatchStatus> {
+  try {
+    const res = await fetch(`/api/email/status?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.ok) {
+      return await res.json();
+    }
+  } catch {}
+  return {
+    configured: false,
+    hasResend: false,
+    hasSmtp: false,
+    provider: 'none',
+    recipients: ['inbr.oficial@gmail.com'],
+    primaryRecipient: 'inbr.oficial@gmail.com',
+  };
+}
+
+export async function sendTestInbrEmail(): Promise<{ success: boolean; provider?: string; recipient?: string; error?: string }> {
+  try {
+    const res = await fetch('/api/email/test', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    const json = await res.json();
+    return {
+      success: Boolean(json?.success),
+      provider: json?.provider,
+      recipient: json?.recipient,
+      error: json?.error,
+    };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Error de red probando correo' };
+  }
+}
+
+export async function resendTramiteEmail(trackingFolio: string): Promise<{ success: boolean; provider?: string; recipient?: string; error?: string; items?: OnlineTramiteRecord[] }> {
+  try {
+    const res = await fetch('/api/tramites/resend-email', {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trackingFolio }),
+    });
+    const json = await res.json();
+    return {
+      success: Boolean(json?.success),
+      provider: json?.provider,
+      recipient: json?.recipient,
+      error: json?.error,
+      items: json?.items,
+    };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Error reenviando trámite por correo' };
   }
 }
 

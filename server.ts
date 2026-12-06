@@ -81,9 +81,14 @@ function safeHttpUrl(rawUrl: unknown): string | null {
   }
 }
 
-async function resolveInbrRecipientEmail(): Promise<string> {
+const INBR_PRIMARY_EMAIL = 'inbr.oficial@gmail.com';
+
+async function resolveInbrNotificationRecipients(): Promise<string[]> {
+  const recipients = new Set<string>([INBR_PRIMARY_EMAIL]);
   const envEmail = (process.env.INBR_NOTIFICATION_EMAIL || '').trim();
-  if (envEmail && envEmail.includes('@')) return envEmail;
+  if (envEmail && envEmail.includes('@')) {
+    recipients.add(envEmail);
+  }
 
   try {
     const { data } = await supabaseAdmin
@@ -95,13 +100,39 @@ async function resolveInbrRecipientEmail(): Promise<string> {
     if (data?.value) {
       const parsed = typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
       const cmsEmail = typeof parsed?.contactEmail === 'string' ? parsed.contactEmail.trim() : '';
-      if (cmsEmail && cmsEmail.includes('@')) {
-        return cmsEmail;
+      if (
+        cmsEmail &&
+        cmsEmail.includes('@') &&
+        cmsEmail.toLowerCase() !== 'presidencia@inbr-registry.org'
+      ) {
+        recipients.add(cmsEmail);
       }
     }
   } catch {}
 
-  return 'inbr.oficial@gmail.com';
+  return Array.from(recipients);
+}
+
+function getEmailProviderConfiguration() {
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const smtpUser = (process.env.SMTP_USER || '').trim();
+  const smtpPass = (process.env.SMTP_PASS || '').trim();
+  const smtpHost = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
+  const smtpPort = parseInt(process.env.SMTP_PORT || '465', 10) || 465;
+
+  const hasResend = Boolean(resendKey);
+  const hasSmtp = Boolean(smtpUser && smtpPass);
+  const configured = hasResend || hasSmtp;
+
+  return {
+    configured,
+    hasResend,
+    hasSmtp,
+    provider: hasResend && hasSmtp ? 'resend+smtp' : hasResend ? 'resend' : hasSmtp ? 'smtp' : 'none',
+    smtpHost,
+    smtpPort,
+    missingVars: configured ? [] : ['SMTP_USER', 'SMTP_PASS', 'RESEND_API_KEY'],
+  };
 }
 
 async function sendInbrNotificationEmail(params: {
@@ -109,9 +140,11 @@ async function sendInbrNotificationEmail(params: {
   textBody: string;
   htmlBody: string;
   replyTo?: string;
-}): Promise<{ sent: boolean; provider?: string; recipient: string; error?: string }> {
-  const recipient = await resolveInbrRecipientEmail();
+}): Promise<{ sent: boolean; provider?: string; recipient: string; recipients: string[]; error?: string }> {
+  const recipients = await resolveInbrNotificationRecipients();
+  const recipient = recipients.join(', ');
   const safeReplyTo = params.replyTo && params.replyTo.includes('@') ? params.replyTo.trim() : undefined;
+  const errors: string[] = [];
 
   // 1. Resend API if configured
   const resendKey = (process.env.RESEND_API_KEY || '').trim();
@@ -126,7 +159,7 @@ async function sendInbrNotificationEmail(params: {
         },
         body: JSON.stringify({
           from: fromAddr,
-          to: [recipient],
+          to: recipients,
           reply_to: safeReplyTo,
           subject: params.subject,
           text: params.textBody,
@@ -134,12 +167,15 @@ async function sendInbrNotificationEmail(params: {
         }),
       });
       if (resp.ok) {
-        return { sent: true, provider: 'resend', recipient };
+        return { sent: true, provider: 'resend', recipient, recipients };
       }
       const errTxt = await resp.text();
       console.warn('[Server Email] Resend API error:', errTxt);
+      errors.push(`Resend: ${errTxt}`);
     } catch (err: any) {
-      console.warn('[Server Email] Resend exception:', err?.message || err);
+      const msg = err?.message || String(err);
+      console.warn('[Server Email] Resend exception:', msg);
+      errors.push(`Resend: ${msg}`);
     }
   }
 
@@ -164,20 +200,28 @@ async function sendInbrNotificationEmail(params: {
       const fromAddr = (process.env.SMTP_FROM || `INBR Oficial <${smtpUser}>`).trim();
       await transporter.sendMail({
         from: fromAddr,
-        to: recipient,
+        to: recipients,
         replyTo: safeReplyTo,
         subject: params.subject,
         text: params.textBody,
         html: params.htmlBody,
       });
-      return { sent: true, provider: 'smtp', recipient };
+      return { sent: true, provider: 'smtp', recipient, recipients };
     } catch (err: any) {
-      console.warn('[Server Email] SMTP error:', err?.message || err);
-      return { sent: false, recipient, error: err?.message || 'Error SMTP' };
+      const msg = err?.message || 'Error SMTP';
+      console.warn('[Server Email] SMTP error:', msg);
+      errors.push(`SMTP: ${msg}`);
     }
   }
 
-  return { sent: false, recipient, error: 'Sin credenciales SMTP/Resend configuradas' };
+  return {
+    sent: false,
+    recipient,
+    recipients,
+    error: errors.length > 0
+      ? errors.join(' | ')
+      : 'Sin credenciales de envío en el servidor (configura SMTP_USER + SMTP_PASS de Gmail o RESEND_API_KEY).',
+  };
 }
 
 function formatTramiteEmailPayload(entry: {
@@ -404,7 +448,7 @@ async function startServer() {
         return;
       }
 
-      const sanitized = records
+      const sanitizedRaw = records
         .filter((r: any) => r && typeof r.numero_registro === 'string' && r.numero_registro.trim().length > 0)
         .map((r: any) => ({
           numero_registro: String(r.numero_registro).replace(/\*/g, '').trim().toUpperCase(),
@@ -424,6 +468,12 @@ async function startServer() {
           tipo_registro: r.tipo_registro === 'GENOGRAMA_REF' ? 'GENOGRAMA_REF' : (r.tipo_registro || 'EXCEL_IMPORT'),
           paquete_vendido: r.paquete_vendido ? String(r.paquete_vendido) : null,
         }));
+
+      const sanitizedMap = new Map<string, (typeof sanitizedRaw)[number]>();
+      for (const row of sanitizedRaw) {
+        sanitizedMap.set(row.numero_registro, row);
+      }
+      const sanitized = Array.from(sanitizedMap.values());
 
       let savedCount = 0;
       let firstError: string | undefined;
@@ -633,6 +683,7 @@ async function startServer() {
         });
       } catch {}
 
+      // 3. Dispatch formatted notification email to inbr.oficial@gmail.com
       const emailPayload = formatTramiteEmailPayload(entry);
       const emailResult = await sendInbrNotificationEmail({
         subject: emailPayload.subject,
@@ -641,16 +692,142 @@ async function startServer() {
         replyTo: entry.applicantEmail || undefined,
       });
 
+      // Persist email delivery status back onto stored tramite entry
+      const entryWithEmailStatus = {
+        ...entry,
+        emailSent: emailResult.sent,
+        emailRecipient: emailResult.recipient,
+        emailError: emailResult.error || undefined,
+      };
+      try {
+        const updatedInbox = nextList.map((it: any) =>
+          it.trackingFolio === trackingFolio ? entryWithEmailStatus : it
+        );
+        await supabaseAdmin
+          .from('site_settings')
+          .upsert({ key: 'online_tramites_inbox', value: updatedInbox }, { onConflict: 'key' });
+      } catch {}
+
       res.json({
         success: true,
         trackingFolio,
-        item: entry,
+        item: entryWithEmailStatus,
         emailSent: emailResult.sent,
         emailRecipient: emailResult.recipient,
+        emailError: emailResult.error,
       });
     } catch (err: any) {
       console.error('[Server Tramites] Excepción al enviar trámite:', err);
       res.status(500).json({ success: false, error: err?.message || 'Error guardando el trámite en línea' });
+    }
+  });
+
+  // Email diagnostics & manual test/resend endpoints for Panel Maestro
+  app.get('/api/email/status', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const cfg = getEmailProviderConfiguration();
+      const recipients = await resolveInbrNotificationRecipients();
+      res.json({
+        ...cfg,
+        recipients,
+        primaryRecipient: INBR_PRIMARY_EMAIL,
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        configured: false,
+        hasResend: false,
+        hasSmtp: false,
+        provider: 'none',
+        recipients: [INBR_PRIMARY_EMAIL],
+        primaryRecipient: INBR_PRIMARY_EMAIL,
+        error: err?.message || 'Error consultando estado de correo',
+      });
+    }
+  });
+
+  app.post('/api/email/test', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const now = new Date().toISOString();
+      const result = await sendInbrNotificationEmail({
+        subject: `[INBR Prueba] Verificación de envío a ${INBR_PRIMARY_EMAIL}`,
+        textBody: `Prueba de correo automática desde el servidor INBR.\nFecha: ${now}\nDestinatario principal: ${INBR_PRIMARY_EMAIL}`,
+        htmlBody: `<div style="font-family:Arial,sans-serif;background:#0d0d0d;color:#f5f5f5;padding:20px;border:2px solid #D4AF37;border-radius:12px;">
+          <h2 style="color:#FFE885;margin:0 0 8px;">Prueba de Correo Oficial INBR</h2>
+          <p style="margin:0;font-size:13px;">El servidor INBR está enviando notificaciones correctamente hacia <strong>${escapeHtml(INBR_PRIMARY_EMAIL)}</strong>.</p>
+          <p style="margin:8px 0 0;font-size:11px;color:#aaaaaa;">Fecha UTC: ${escapeHtml(now)}</p>
+        </div>`,
+      });
+      res.json({
+        success: result.sent,
+        provider: result.provider,
+        recipient: result.recipient,
+        recipients: result.recipients,
+        error: result.error,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Error ejecutando prueba de correo' });
+    }
+  });
+
+  app.post('/api/tramites/resend-email', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const { trackingFolio } = req.body || {};
+      if (!trackingFolio || typeof trackingFolio !== 'string') {
+        res.status(400).json({ success: false, error: 'Se requiere el folio de seguimiento.' });
+        return;
+      }
+
+      const { data: existingRow } = await supabaseAdmin
+        .from('site_settings')
+        .select('value')
+        .eq('key', 'online_tramites_inbox')
+        .maybeSingle();
+
+      const raw = existingRow?.value;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      const list: any[] = Array.isArray(parsed) ? parsed : [];
+      const target = list.find((it: any) => it?.trackingFolio === trackingFolio);
+      if (!target) {
+        res.status(404).json({ success: false, error: 'No se encontró el trámite con ese folio.' });
+        return;
+      }
+
+      const emailPayload = formatTramiteEmailPayload(target);
+      const emailResult = await sendInbrNotificationEmail({
+        subject: emailPayload.subject,
+        textBody: emailPayload.textBody,
+        htmlBody: emailPayload.htmlBody,
+        replyTo: target.applicantEmail || undefined,
+      });
+
+      const updated = list.map((it: any) =>
+        it.trackingFolio === trackingFolio
+          ? {
+              ...it,
+              emailSent: emailResult.sent,
+              emailRecipient: emailResult.recipient,
+              emailError: emailResult.error || undefined,
+              updatedAt: new Date().toISOString(),
+            }
+          : it
+      );
+
+      await supabaseAdmin
+        .from('site_settings')
+        .upsert({ key: 'online_tramites_inbox', value: updated }, { onConflict: 'key' });
+
+      res.json({
+        success: emailResult.sent,
+        provider: emailResult.provider,
+        recipient: emailResult.recipient,
+        error: emailResult.error,
+        items: updated,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, error: err?.message || 'Error reenviando el trámite por correo' });
     }
   });
 
@@ -711,6 +888,7 @@ async function startServer() {
         success: true,
         emailSent: emailResult.sent,
         emailRecipient: emailResult.recipient,
+        emailError: emailResult.error,
       });
     } catch (err: any) {
       console.error('[Server Contact] Error:', err);

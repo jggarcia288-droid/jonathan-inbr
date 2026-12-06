@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { DogRecord } from '../data/registryData';
 import { useRegistry } from '../context/RegistryContext';
 import { buildEightGenPedigree, EightGenPedigree, findDirectDescendants, getRecordKey } from '../utils/pedigreeResolver';
+import { resolveDogLevel, TIER_THEMES } from '../utils/documentThemes';
 import {
   Dna,
   Search,
@@ -838,11 +839,13 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
   };
 
   const isViewingAncestor = getRecordKey(activeDog) !== getRecordKey(dog);
+  const activeTier = resolveDogLevel(activeDog);
+  const activeTheme = TIER_THEMES[activeTier];
 
   return (
     <div
       ref={containerRef}
-      className={`relative rounded-3xl bg-[#070707] border-2 border-[#D4AF37]/50 shadow-2xl flex flex-col overflow-hidden text-neutral-100 ${
+      className={`relative rounded-3xl bg-[#070707] border-2 ${activeTheme.uiCardRingClass} flex flex-col overflow-hidden text-neutral-100 ${
         isFullscreen ? 'fixed inset-0 z-50 rounded-none border-none' : className
       }`}
     >
@@ -860,6 +863,9 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
               </h4>
               <span className="text-[9px] sm:text-[10px] font-mono font-bold text-[#FFE885] px-1.5 py-0.5 rounded bg-black/60 border border-[#D4AF37]/40 shrink-0">
                 4 GEN
+              </span>
+              <span className={`text-[9px] sm:text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${activeTheme.uiBadgeClass}`}>
+                {activeTheme.shortLabel}
               </span>
               {isViewingAncestor && (
                 <button
