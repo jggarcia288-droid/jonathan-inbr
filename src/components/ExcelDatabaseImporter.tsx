@@ -20,7 +20,8 @@ import {
   HelpCircle,
   Camera,
   Loader2,
-  Plus
+  Plus,
+  Search
 } from 'lucide-react';
 
 interface ExcelDatabaseImporterProps {
@@ -66,7 +67,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { addDogsFromExcel, dogs, genogramDogs, cleanupTempFolios, clearAllDogs } = useRegistry();
+  const { addDogsFromExcel, dogs, genogramDogs, allPedigreeDogs, updateDogRecord, cleanupTempFolios, clearAllDogs } = useRegistry();
   
   const [fileName, setFileName] = useState<string | null>(null);
   const [workbookState, setWorkbookState] = useState<XLSX.WorkBook | null>(null);
@@ -94,6 +95,10 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [importerTab, setImporterTab] = useState<'excel' | 'single'>('excel');
+  const [singleMode, setSingleMode] = useState<'existing' | 'new'>('existing');
+  const [existingSearchQuery, setExistingSearchQuery] = useState('');
+  const [selectedExistingDog, setSelectedExistingDog] = useState<DogRecord | null>(null);
+  const [existingPhotoUrlInput, setExistingPhotoUrlInput] = useState('');
   const [uploadingRowIdx, setUploadingRowIdx] = useState<number | null>(null);
   const [singleDogPhotoUploading, setSingleDogPhotoUploading] = useState(false);
   const [singleDogSaving, setSingleDogSaving] = useState(false);
@@ -1251,87 +1256,41 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
           </div>
 
           {importerTab === 'single' && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!singleDogDraft.name.trim()) return;
-                const isGeno = singleDogDraft.tableCategory === 'GENOGRAMA';
-                const cleanReg = singleDogDraft.regNumber.replace(/\*/g, '').trim().toUpperCase();
-                if (!isGeno && !cleanReg) {
-                  setErrorMessage('Ingresa el N° de Registro / Folio, o selecciona "Base Genograma (Sin Folio)".');
-                  return;
-                }
-                setSingleDogSaving(true);
-                setErrorMessage(null);
-                setSingleDogSuccess(null);
-                try {
-                  const finalImg =
-                    singleDogDraft.imageUrl.trim() ||
-                    getBreedImageByIdOrName(singleDogDraft.breed, cleanReg || singleDogDraft.name);
-                  const dogObj: DogRecord = {
-                    regNumber: cleanReg,
-                    isGenogramRef: isGeno,
-                    tableCategory: singleDogDraft.tableCategory,
-                    sourceTable: isGeno
-                      ? `Genograma ${singleDogDraft.country || 'México'}`
-                      : singleDogDraft.tableCategory === 'CAMADA'
-                        ? `Camada ${singleDogDraft.country || 'México'}`
-                        : singleDogDraft.tableCategory === 'EDICION_ESPECIAL'
-                          ? `Edición Especial ${singleDogDraft.country || 'México'}`
-                          : `Registros ${singleDogDraft.country || 'México'}`,
-                    name: singleDogDraft.name.trim().toUpperCase(),
-                    breed: singleDogDraft.breed.trim() || 'American Bully',
-                    variety: singleDogDraft.variety.trim() || 'Standard',
-                    gender: singleDogDraft.gender,
-                    color: singleDogDraft.color.trim() || 'Estándar Oficial',
-                    dob: singleDogDraft.dob.trim() || 'SIN FECHA',
-                    microchip: singleDogDraft.microchip.trim() || 'SIN MICROCHIP',
-                    owner: singleDogDraft.owner.trim() || 'Criadero Oficial INBR',
-                    breeder: singleDogDraft.breeder.trim() || singleDogDraft.owner.trim() || 'Criadero Oficial INBR',
-                    country: singleDogDraft.country.trim() || 'México',
-                    sire: singleDogDraft.sire.trim() || 'SIN REGISTRO',
-                    sireReg: singleDogDraft.sireReg.trim().toUpperCase() || '—',
-                    dam: singleDogDraft.dam.trim() || 'SIN REGISTRO',
-                    damReg: singleDogDraft.damReg.trim().toUpperCase() || '—',
-                    dna: singleDogDraft.dna.trim().toUpperCase() || 'XXX',
-                    level: 'ORO',
-                    points: 0,
-                    titles: isGeno ? ['REFERENCIA GENOGRAMA'] : ['REGISTRO OFICIAL'],
-                    imageUrl: finalImg,
-                    status: 'ACTIVE_VALIDATED',
-                  };
-                  const res = await addDogsFromExcel([dogObj]);
-                  if (res.supabaseSaved > 0 || res.count > 0) {
-                    setSingleDogSuccess(
-                      `✓ Ejemplar "${dogObj.name}" (${dogObj.regNumber || 'Genograma'}) guardado con su foto en Supabase. Ya se muestra al verificar y en el genograma.`
-                    );
-                    setSingleDogDraft((prev) => ({
-                      ...prev,
-                      regNumber: '',
-                      name: '',
-                      color: '',
-                      dob: '',
-                      microchip: '',
-                      sire: '',
-                      sireReg: '',
-                      dam: '',
-                      damReg: '',
-                      imageUrl: '',
-                    }));
-                  } else {
-                    setErrorMessage(res.errorMessage || 'No se pudo guardar el ejemplar en Supabase.');
-                  }
-                } finally {
-                  setSingleDogSaving(false);
-                }
-              }}
-              className="p-5 rounded-2xl bg-[#100F0C] border-2 border-emerald-500/70 space-y-4 animate-fadeIn"
-            >
-              <div className="flex items-center gap-2 border-b border-neutral-800 pb-3">
-                <Camera className="w-5 h-5 text-emerald-400" />
-                <h4 className="text-base font-black text-white font-serif-luxury">
-                  Subir Información y Fotografía Oficial de un Ejemplar
-                </h4>
+            <div className="p-5 rounded-2xl bg-[#100F0C] border-2 border-emerald-500/70 space-y-4 animate-fadeIn">
+              {/* Selector: Ya está registrado (solo foto) vs Registrar ejemplar nuevo */}
+              <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-xl bg-black border border-neutral-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSingleMode('existing');
+                    setErrorMessage(null);
+                    setSingleDogSuccess(null);
+                  }}
+                  className={`flex-1 min-w-[210px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                    singleMode === 'existing'
+                      ? 'bg-emerald-600 text-white shadow'
+                      : 'text-neutral-300 hover:text-white hover:bg-neutral-900'
+                  }`}
+                >
+                  <Search className="w-4 h-4" />
+                  <span>Ya está registrado (Solo buscar y subir foto)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSingleMode('new');
+                    setErrorMessage(null);
+                    setSingleDogSuccess(null);
+                  }}
+                  className={`flex-1 min-w-[210px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                    singleMode === 'new'
+                      ? 'bg-gold-gradient text-black shadow'
+                      : 'text-neutral-300 hover:text-white hover:bg-neutral-900'
+                  }`}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Registrar ejemplar nuevo con su foto</span>
+                </button>
               </div>
 
               {singleDogSuccess && (
@@ -1341,45 +1300,347 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                 </div>
               )}
 
-              <div className="p-4 rounded-xl bg-black/70 border border-[#D4AF37]/50 flex flex-col sm:flex-row items-center gap-4">
-                <div className="w-24 h-24 rounded-xl overflow-hidden border-2 border-[#D4AF37] bg-neutral-950 flex items-center justify-center shrink-0">
-                  {singleDogDraft.imageUrl ? (
-                    <img src={singleDogDraft.imageUrl} alt="Foto ejemplar" className="w-full h-full object-cover" />
-                  ) : (
-                    <Camera className="w-8 h-8 text-neutral-600" />
-                  )}
-                </div>
-                <div className="flex-1 w-full space-y-2 text-xs">
-                  <div className="font-bold text-[#FFE885]">
-                    Fotografía Oficial del Ejemplar (se verá al verificar su folio/chip y en el Genograma)
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gold-gradient text-black font-black text-xs cursor-pointer hover:brightness-110 shadow">
-                      {singleDogPhotoUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
-                      <span>{singleDogPhotoUploading ? 'Subiendo Foto...' : singleDogDraft.imageUrl ? 'Cambiar Fotografía' : 'Seleccionar Foto del Perro'}</span>
+              {singleMode === 'existing' ? (() => {
+                const qNorm = normalizePedigreeText(existingSearchQuery);
+                const matches = qNorm
+                  ? allPedigreeDogs.filter((d) =>
+                      normalizePedigreeText(`${d.name} ${d.regNumber} ${d.microchip} ${d.owner}`).includes(qNorm)
+                    ).slice(0, 25)
+                  : allPedigreeDogs.slice(0, 12);
+
+                return (
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-2 border-b border-neutral-800 pb-3">
+                      <Camera className="w-5 h-5 text-emerald-400" />
+                      <div>
+                        <h4 className="text-base font-black text-white font-serif-luxury">
+                          Buscar Ejemplar ya Registrado y Subir Solo su Foto
+                        </h4>
+                        <p className="text-[11px] text-neutral-400">
+                          No necesitas llenar ningún dato extra: busca el perro por nombre, folio o microchip, selecciónalo y sube su fotografía.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-[#D4AF37] absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
-                        type="file"
-                        accept="image/*"
-                        disabled={singleDogPhotoUploading}
-                        onChange={async (e) => {
-                          const f = e.target.files?.[0];
-                          if (!f) return;
-                          setSingleDogPhotoUploading(true);
-                          setErrorMessage(null);
-                          try {
-                            const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
-                            if (url) {
-                              setSingleDogDraft((prev) => ({ ...prev, imageUrl: url }));
-                            } else {
-                              setErrorMessage('No se pudo subir la foto. Intenta de nuevo.');
-                            }
-                          } finally {
-                            setSingleDogPhotoUploading(false);
-                          }
-                        }}
-                        className="hidden"
+                        type="text"
+                        value={existingSearchQuery}
+                        onChange={(e) => setExistingSearchQuery(e.target.value)}
+                        placeholder="Escribe el Nombre, Folio INBR o Microchip del ejemplar..."
+                        className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-black border-2 border-[#D4AF37]/60 text-white text-xs font-mono focus:outline-none focus:border-[#FFE885]"
                       />
-                    </label>
+                      {existingSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setExistingSearchQuery('')}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="max-h-56 overflow-y-auto rounded-xl border border-neutral-800 bg-black/70 divide-y divide-neutral-800/70">
+                      {matches.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-neutral-400">
+                          No se encontró ningún ejemplar con "{existingSearchQuery}". Si es nuevo, cambia arriba a "Registrar ejemplar nuevo".
+                        </div>
+                      ) : (
+                        matches.map((dog, idx) => {
+                          const key = dog.storageKey || dog.regNumber || `${dog.name}_${idx}`;
+                          const isSel =
+                            selectedExistingDog &&
+                            (selectedExistingDog.storageKey || selectedExistingDog.regNumber) ===
+                              (dog.storageKey || dog.regNumber);
+                          const hasPic = hasRealSpecimenPhoto(dog.imageUrl);
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              onClick={() => {
+                                setSelectedExistingDog(dog);
+                                setExistingPhotoUrlInput(hasPic ? dog.imageUrl : '');
+                                setErrorMessage(null);
+                                setSingleDogSuccess(null);
+                              }}
+                              className={`w-full flex items-center gap-3 p-2.5 text-left transition-colors cursor-pointer ${
+                                isSel
+                                  ? 'bg-emerald-950/70 border-l-4 border-emerald-400'
+                                  : 'hover:bg-neutral-900/80'
+                              }`}
+                            >
+                              <img
+                                src={dog.imageUrl}
+                                alt={dog.name}
+                                className={`w-10 h-10 rounded-lg object-cover border shrink-0 ${
+                                  hasPic ? 'border-emerald-400' : 'border-neutral-700'
+                                }`}
+                              />
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs font-black text-white truncate">{dog.name}</span>
+                                  <span className="text-[10px] font-mono text-[#FFE885] px-1.5 py-0.5 rounded bg-neutral-900 border border-[#D4AF37]/40">
+                                    {dog.regNumber || 'GENOGRAMA'}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] text-neutral-400 truncate">
+                                  {dog.breed} • {dog.country || 'México'} • Chip: {dog.microchip || '—'}
+                                </div>
+                              </div>
+                              <span
+                                className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${
+                                  hasPic
+                                    ? 'bg-emerald-950 text-emerald-300 border-emerald-600/60'
+                                    : 'bg-amber-950/60 text-amber-300 border-amber-600/50'
+                                }`}
+                              >
+                                {hasPic ? 'Con foto' : 'Sin foto'}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {selectedExistingDog && (
+                      <div className="p-4 rounded-xl bg-black/80 border-2 border-emerald-500/70 flex flex-col sm:flex-row items-center gap-4 animate-fadeIn">
+                        <div className="w-24 h-24 rounded-xl overflow-hidden border-2 border-[#D4AF37] bg-neutral-950 shrink-0 flex items-center justify-center">
+                          <img
+                            src={selectedExistingDog.imageUrl}
+                            alt={selectedExistingDog.name}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="flex-1 w-full space-y-2 text-xs">
+                          <div>
+                            <div className="text-sm font-black text-white">
+                              {selectedExistingDog.name}{' '}
+                              <span className="text-xs font-mono text-[#FFE885]">
+                                ({selectedExistingDog.regNumber || 'Genograma'})
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-neutral-400">
+                              {selectedExistingDog.breed} • Dueño: {selectedExistingDog.owner}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gold-gradient text-black font-black text-xs cursor-pointer hover:brightness-110 shadow">
+                              {singleDogPhotoUploading ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <UploadCloud className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {singleDogPhotoUploading
+                                  ? 'Subiendo Foto...'
+                                  : hasRealSpecimenPhoto(selectedExistingDog.imageUrl)
+                                    ? 'Cambiar Foto del Ejemplar'
+                                    : 'Seleccionar y Subir Foto'}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={singleDogPhotoUploading || singleDogSaving}
+                                onChange={async (e) => {
+                                  const f = e.target.files?.[0];
+                                  if (!f) return;
+                                  setSingleDogPhotoUploading(true);
+                                  setErrorMessage(null);
+                                  setSingleDogSuccess(null);
+                                  try {
+                                    const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                                    if (!url) {
+                                      setErrorMessage('No se pudo procesar la fotografía. Intenta con otra imagen.');
+                                      return;
+                                    }
+                                    const targetKey = selectedExistingDog.storageKey || selectedExistingDog.regNumber;
+                                    const res = await updateDogRecord(targetKey, { imageUrl: url });
+                                    setSelectedExistingDog((prev) => (prev ? { ...prev, imageUrl: url } : prev));
+                                    setExistingPhotoUrlInput(url);
+                                    if (res.success) {
+                                      setSingleDogSuccess(
+                                        `✓ Fotografía de "${selectedExistingDog.name}" guardada correctamente. Ya se ve al verificar y en su genograma.`
+                                      );
+                                    } else {
+                                      setErrorMessage(res.error || 'No se pudo actualizar la foto en Supabase.');
+                                    }
+                                  } finally {
+                                    setSingleDogPhotoUploading(false);
+                                    e.target.value = '';
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="url"
+                              value={existingPhotoUrlInput}
+                              onChange={(e) => setExistingPhotoUrlInput(e.target.value)}
+                              placeholder="O pega enlace directo a la imagen (https://...)"
+                              className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-[#0B0B0B] border border-neutral-800 text-[11px] font-mono text-neutral-200"
+                            />
+                            <button
+                              type="button"
+                              disabled={!existingPhotoUrlInput.trim() || singleDogSaving}
+                              onClick={async () => {
+                                if (!existingPhotoUrlInput.trim()) return;
+                                setSingleDogSaving(true);
+                                setErrorMessage(null);
+                                setSingleDogSuccess(null);
+                                try {
+                                  const cleanUrl = existingPhotoUrlInput.trim();
+                                  const targetKey = selectedExistingDog.storageKey || selectedExistingDog.regNumber;
+                                  const res = await updateDogRecord(targetKey, { imageUrl: cleanUrl });
+                                  setSelectedExistingDog((prev) => (prev ? { ...prev, imageUrl: cleanUrl } : prev));
+                                  if (res.success) {
+                                    setSingleDogSuccess(`✓ URL de fotografía guardada para "${selectedExistingDog.name}".`);
+                                  } else {
+                                    setErrorMessage(res.error || 'No se pudo guardar la URL de la foto.');
+                                  }
+                                } finally {
+                                  setSingleDogSaving(false);
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-[11px] cursor-pointer disabled:opacity-50"
+                            >
+                              Guardar URL
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })() : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!singleDogDraft.name.trim()) return;
+                  const isGeno = singleDogDraft.tableCategory === 'GENOGRAMA';
+                  const cleanReg = singleDogDraft.regNumber.replace(/\*/g, '').trim().toUpperCase();
+                  if (!isGeno && !cleanReg) {
+                    setErrorMessage('Ingresa el N° de Registro / Folio, o selecciona "Base Genograma (Sin Folio)".');
+                    return;
+                  }
+                  setSingleDogSaving(true);
+                  setErrorMessage(null);
+                  setSingleDogSuccess(null);
+                  try {
+                    const finalImg =
+                      singleDogDraft.imageUrl.trim() ||
+                      getBreedImageByIdOrName(singleDogDraft.breed, cleanReg || singleDogDraft.name);
+                    const dogObj: DogRecord = {
+                      regNumber: cleanReg,
+                      isGenogramRef: isGeno,
+                      tableCategory: singleDogDraft.tableCategory,
+                      sourceTable: isGeno
+                        ? `Genograma ${singleDogDraft.country || 'México'}`
+                        : singleDogDraft.tableCategory === 'CAMADA'
+                          ? `Camada ${singleDogDraft.country || 'México'}`
+                          : singleDogDraft.tableCategory === 'EDICION_ESPECIAL'
+                            ? `Edición Especial ${singleDogDraft.country || 'México'}`
+                            : `Registros ${singleDogDraft.country || 'México'}`,
+                      name: singleDogDraft.name.trim().toUpperCase(),
+                      breed: singleDogDraft.breed.trim() || 'American Bully',
+                      variety: singleDogDraft.variety.trim() || 'Standard',
+                      gender: singleDogDraft.gender,
+                      color: singleDogDraft.color.trim() || 'Estándar Oficial',
+                      dob: singleDogDraft.dob.trim() || 'SIN FECHA',
+                      microchip: singleDogDraft.microchip.trim() || 'SIN MICROCHIP',
+                      owner: singleDogDraft.owner.trim() || 'Criadero Oficial INBR',
+                      breeder: singleDogDraft.breeder.trim() || singleDogDraft.owner.trim() || 'Criadero Oficial INBR',
+                      country: singleDogDraft.country.trim() || 'México',
+                      sire: singleDogDraft.sire.trim() || 'SIN REGISTRO',
+                      sireReg: singleDogDraft.sireReg.trim().toUpperCase() || '—',
+                      dam: singleDogDraft.dam.trim() || 'SIN REGISTRO',
+                      damReg: singleDogDraft.damReg.trim().toUpperCase() || '—',
+                      dna: singleDogDraft.dna.trim().toUpperCase() || 'XXX',
+                      level: 'ORO',
+                      points: 0,
+                      titles: isGeno ? ['REFERENCIA GENOGRAMA'] : ['REGISTRO OFICIAL'],
+                      imageUrl: finalImg,
+                      status: 'ACTIVE_VALIDATED',
+                    };
+                    const res = await addDogsFromExcel([dogObj]);
+                    if (res.supabaseSaved > 0 || res.count > 0) {
+                      setSingleDogSuccess(
+                        `✓ Ejemplar "${dogObj.name}" (${dogObj.regNumber || 'Genograma'}) guardado con su foto en Supabase. Ya se muestra al verificar y en el genograma.`
+                      );
+                      setSingleDogDraft((prev) => ({
+                        ...prev,
+                        regNumber: '',
+                        name: '',
+                        color: '',
+                        dob: '',
+                        microchip: '',
+                        sire: '',
+                        sireReg: '',
+                        dam: '',
+                        damReg: '',
+                        imageUrl: '',
+                      }));
+                    } else {
+                      setErrorMessage(res.errorMessage || 'No se pudo guardar el ejemplar en Supabase.');
+                    }
+                  } finally {
+                    setSingleDogSaving(false);
+                  }
+                }}
+                className="space-y-4"
+              >
+                <div className="flex items-center gap-2 border-b border-neutral-800 pb-3">
+                  <Camera className="w-5 h-5 text-emerald-400" />
+                  <h4 className="text-base font-black text-white font-serif-luxury">
+                    Registrar Ejemplar Nuevo con Fotografía Oficial
+                  </h4>
+                </div>
+
+                <div className="p-4 rounded-xl bg-black/70 border border-[#D4AF37]/50 flex flex-col sm:flex-row items-center gap-4">
+                  <div className="w-24 h-24 rounded-xl overflow-hidden border-2 border-[#D4AF37] bg-neutral-950 flex items-center justify-center shrink-0">
+                    {singleDogDraft.imageUrl ? (
+                      <img src={singleDogDraft.imageUrl} alt="Foto ejemplar" className="w-full h-full object-cover" />
+                    ) : (
+                      <Camera className="w-8 h-8 text-neutral-600" />
+                    )}
+                  </div>
+                  <div className="flex-1 w-full space-y-2 text-xs">
+                    <div className="font-bold text-[#FFE885]">
+                      Fotografía Oficial del Ejemplar (se verá al verificar su folio/chip y en el Genograma)
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gold-gradient text-black font-black text-xs cursor-pointer hover:brightness-110 shadow">
+                        {singleDogPhotoUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
+                        <span>{singleDogPhotoUploading ? 'Subiendo Foto...' : singleDogDraft.imageUrl ? 'Cambiar Fotografía' : 'Seleccionar Foto del Perro'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={singleDogPhotoUploading}
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            setSingleDogPhotoUploading(true);
+                            setErrorMessage(null);
+                            try {
+                              const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                              if (url) {
+                                setSingleDogDraft((prev) => ({ ...prev, imageUrl: url }));
+                              } else {
+                                setErrorMessage('No se pudo subir la foto. Intenta de nuevo.');
+                              }
+                            } finally {
+                              setSingleDogPhotoUploading(false);
+                              e.target.value = '';
+                            }
+                          }}
+                          className="hidden"
+                        />
+                      </label>
                     {singleDogDraft.imageUrl && (
                       <button
                         type="button"
@@ -1540,6 +1801,8 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                 </button>
               </div>
             </form>
+              )}
+            </div>
           )}
 
           {/* Drag & Drop Upload Zone */}
@@ -1989,6 +2252,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                                     }
                                   } finally {
                                     setUploadingRowIdx(null);
+                                    e.target.value = '';
                                   }
                                 }}
                                 className="hidden"

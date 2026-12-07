@@ -18,7 +18,7 @@ import {
   TramiteProcedureType,
   supabase 
 } from '../lib/supabase';
-import { buildEightGenPedigree } from '../utils/pedigreeResolver';
+import { buildEightGenPedigree, normalizePedigreeText } from '../utils/pedigreeResolver';
 import { 
   useDynamicContent, 
   DynamicContentConfig,
@@ -246,6 +246,12 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   const [uploadingDbRowKey, setUploadingDbRowKey] = useState<string | null>(null);
 
   const [isNewDogFormOpen, setIsNewDogFormOpen] = useState<boolean>(false);
+  const [newDogMode, setNewDogMode] = useState<'existing' | 'new'>('existing');
+  const [existingPhotoQuery, setExistingPhotoQuery] = useState<string>('');
+  const [selectedExistingForPhoto, setSelectedExistingForPhoto] = useState<DogRecord | null>(null);
+  const [existingPhotoUrlDraft, setExistingPhotoUrlDraft] = useState<string>('');
+  const [isUploadingExistingPhoto, setIsUploadingExistingPhoto] = useState<boolean>(false);
+  const [isSavingExistingPhotoUrl, setIsSavingExistingPhotoUrl] = useState<boolean>(false);
   const [isSavingNewDog, setIsSavingNewDog] = useState<boolean>(false);
   const [isUploadingNewDogPhoto, setIsUploadingNewDogPhoto] = useState<boolean>(false);
   const [newDogDraft, setNewDogDraft] = useState<{
@@ -616,14 +622,30 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     setSearchSelectedDogIndex(0);
   }, [deferredSearchQuery, breedFilter, tableCategoryFilter, countryFilter, sourceTableFilter]);
 
-  // Sync selected dog once dogs load or when database is emptied
+  // Sync selected dog once dogs load, when updated (e.g. photo uploaded), or when database is emptied
   useEffect(() => {
     if (dogs.length === 0) {
       if (selectedDog !== null) setSelectedDog(null);
       return;
     }
-    if (!selectedDog || !allPedigreeDogs.some((d) => (d.storageKey || d.regNumber) === (selectedDog.storageKey || selectedDog.regNumber))) {
+    if (!selectedDog) {
       setSelectedDog(dogs[0]);
+      return;
+    }
+    const selKey = selectedDog.storageKey || selectedDog.regNumber;
+    const updatedMatch = allPedigreeDogs.find(
+      (d) => (d.storageKey || d.regNumber) === selKey
+    );
+    if (!updatedMatch) {
+      setSelectedDog(dogs[0]);
+    } else if (
+      updatedMatch.imageUrl !== selectedDog.imageUrl ||
+      updatedMatch.name !== selectedDog.name ||
+      updatedMatch.level !== selectedDog.level ||
+      updatedMatch.owner !== selectedDog.owner ||
+      updatedMatch.color !== selectedDog.color
+    ) {
+      setSelectedDog(updatedMatch);
     }
   }, [dogs, allPedigreeDogs, selectedDog]);
 
@@ -730,6 +752,10 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
 
   // Export document as JPG in 300+ DPI via offscreen unscaled capture
   const handleExportDocumentJpg = async () => {
+    if (!isCurrentRepAllowedToPrint) {
+      setGeneratorStatusText('🔒 Descarga bloqueada: solo Representantes autorizados pueden descargar registros o credenciales.');
+      return;
+    }
     const activeSelectedDog = selectedDog || dogs[0] || SASHA_SPECIMEN_PRESET;
     if (isExportingJpg || !activeSelectedDog) {
       setGeneratorStatusText('Selecciona un ejemplar para generar el documento.');
@@ -801,6 +827,10 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
 
   // Export document as crisp Print-Ready PDF (supports Doble Cara, PVC CR80, Permanente)
   const handleExportDocumentPdf = async () => {
+    if (!isCurrentRepAllowedToPrint) {
+      setGeneratorStatusText('🔒 Descarga bloqueada: solo Representantes autorizados pueden descargar registros o credenciales.');
+      return;
+    }
     const activeSelectedDog = selectedDog || dogs[0] || SASHA_SPECIMEN_PRESET;
     if (isExportingPdf || !activeSelectedDog) {
       setGeneratorStatusText('Selecciona un ejemplar para compilar el documento PDF.');
@@ -887,6 +917,10 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   };
 
   const handlePrintDocument = () => {
+    if (!isCurrentRepAllowedToPrint) {
+      setGeneratorStatusText('🔒 Impresión bloqueada: solo Representantes autorizados pueden imprimir registros o credenciales.');
+      return;
+    }
     window.print();
   };
 
@@ -1635,7 +1669,18 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   };
 
   const isMasterUser = user?.role === 'MASTER';
-  const isCurrentRepAllowedToPrint = isMasterUser || user?.canPrint;
+  const isRepresentativeUser = user?.role === 'REPRESENTATIVE';
+  const isStaffUser = isMasterUser || isRepresentativeUser;
+  const isCurrentRepAllowedToPrint = Boolean(
+    isAuthenticated && (isMasterUser || (isRepresentativeUser && user?.canPrint === true))
+  );
+
+  // If a logged-in Owner opens the panel, keep them strictly in read-only 'search'
+  useEffect(() => {
+    if (isAuthenticated && user?.role === 'OWNER' && activeTab !== 'search' && activeTab !== 'generator') {
+      setActiveTab('search');
+    }
+  }, [isAuthenticated, user?.role, activeTab]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/95 backdrop-blur-md overflow-hidden animate-fadeIn print:p-0 print:bg-white print:overflow-visible">
@@ -1666,15 +1711,17 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
               <h3 className="text-xs sm:text-sm font-bold text-white font-serif-luxury leading-tight truncate">
                 {isAuthenticated && isMasterUser
                   ? 'Panel de Administrador Maestro'
-                  : isAuthenticated
+                  : isAuthenticated && isRepresentativeUser
                   ? `Representante: ${user?.name}`
+                  : isAuthenticated
+                  ? `Propietario (Solo Lectura): ${user?.name}`
                   : 'Panel de Control INBR'}
               </h3>
             </div>
           </div>
 
           {/* Center: Compact Representative nav only when logged in as Representative (Master uses AdminSidebar) */}
-          {isAuthenticated && !isMasterUser && (
+          {isAuthenticated && isRepresentativeUser && (
             <nav className="hidden lg:flex items-center gap-1.5 overflow-x-auto py-0.5 max-w-full">
               <button
                 onClick={() => handleTabChange('litters')}
@@ -1697,7 +1744,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>Trámites</span>
+                <span>{isCurrentRepAllowedToPrint ? 'Generador / Imprimir' : 'Vista Previa (Solo Lectura)'}</span>
               </button>
 
               <button
@@ -1745,18 +1792,25 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
               </button>
             )}
 
-            {isAuthenticated && (
+            {isAuthenticated && isStaffUser && (
               <button
                 type="button"
                 onClick={() => {
+                  setNewDogMode(isMasterUser ? 'existing' : 'new');
                   setIsNewDogFormOpen(true);
                   handleTabChange('search');
                 }}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black text-white bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/60 active:scale-95 transition-all shadow cursor-pointer"
-                title="Subir fotografía o registrar un ejemplar directamente en Supabase"
+                title={
+                  isMasterUser
+                    ? 'Subir foto a un ejemplar existente o registrar uno nuevo en Supabase'
+                    : 'Registrar un ejemplar nuevo con su fotografía en Supabase'
+                }
               >
                 <Camera className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">+ Ejemplar / Foto</span>
+                <span className="hidden md:inline">
+                  {isMasterUser ? '+ Ejemplar / Foto' : '+ Nuevo Ejemplar con Foto'}
+                </span>
               </button>
             )}
 
@@ -2003,64 +2057,76 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
             {/* ========================================================================= */}
             {/* SUB-HEADER MOBILE CON BOTÓN DE 3 PUNTITOS / MENÚ DE MÓDULOS (md:hidden)    */}
             {/* ========================================================================= */}
-            <div className="md:hidden bg-[#120F0A] border-b border-[#D4AF37]/40 px-3.5 py-2.5 flex items-center justify-between sticky top-0 z-30 shadow-md">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-pulse shrink-0" />
-                <span className="text-xs font-black text-[#FFE885] truncate font-serif-luxury uppercase tracking-wider">
-                  {activeTab === 'visual_editor' && '1. Editor Visual Web'}
-                  {activeTab === 'designer' && '2. Diseñador Pedigrí'}
-                  {activeTab === 'excel_database' && '3. Base de Datos Excel'}
-                  {activeTab === 'tramites' && '4. Trámites en Línea Recibidos'}
-                  {activeTab === 'directiva' && '5. Directiva Ejecutiva'}
-                  {activeTab === 'judges' && '6. Jueces Oficiales'}
-                  {activeTab === 'representatives' && '7. Representantes'}
-                  {activeTab === 'champions' && '8. Campeones & Puntos'}
-                  {activeTab === 'gallery' && '9. Galería Oficial'}
-                  {activeTab === 'special_edition' && '10. Edición Especial'}
-                  {activeTab === 'certifications' && '11. Certificaciones'}
-                  {activeTab === 'search' && '12. Búsqueda Ejemplares'}
-                  {activeTab === 'litters' && '13. Registro de Camadas'}
-                  {activeTab === 'content' && '14. Contenidos CMS'}
-                  {activeTab === 'activity_logs' && '15. Auditoría y Logs'}
-                  {activeTab === 'publish_guide' && '16. Guía de Publicación'}
-                </span>
-              </div>
+            {isStaffUser && (
+              <div className="md:hidden bg-[#120F0A] border-b border-[#D4AF37]/40 px-3.5 py-2.5 flex items-center justify-between sticky top-0 z-30 shadow-md">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-[#D4AF37] animate-pulse shrink-0" />
+                  <span className="text-xs font-black text-[#FFE885] truncate font-serif-luxury uppercase tracking-wider">
+                    {activeTab === 'visual_editor' && '1. Editor Visual Web'}
+                    {activeTab === 'designer' && '2. Diseñador Pedigrí'}
+                    {activeTab === 'excel_database' && '3. Base de Datos Excel'}
+                    {activeTab === 'tramites' && '4. Trámites en Línea Recibidos'}
+                    {activeTab === 'directiva' && '5. Directiva Ejecutiva'}
+                    {activeTab === 'judges' && '6. Jueces Oficiales'}
+                    {activeTab === 'representatives' && '7. Representantes'}
+                    {activeTab === 'champions' && '8. Campeones & Puntos'}
+                    {activeTab === 'gallery' && '9. Galería Oficial'}
+                    {activeTab === 'special_edition' && '10. Edición Especial'}
+                    {activeTab === 'certifications' && '11. Certificaciones'}
+                    {activeTab === 'search' && '12. Búsqueda Ejemplares'}
+                    {activeTab === 'generator' && (isCurrentRepAllowedToPrint ? 'Generador / Imprimir' : 'Vista Previa (Solo Lectura)')}
+                    {activeTab === 'litters' && '13. Registro de Camadas'}
+                    {activeTab === 'content' && '14. Contenidos CMS'}
+                    {activeTab === 'activity_logs' && '15. Auditoría y Logs'}
+                    {activeTab === 'publish_guide' && '16. Guía de Publicación'}
+                  </span>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => setMobileAdminMenuOpen(!mobileAdminMenuOpen)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gold-gradient text-black font-black text-xs shadow-md hover:brightness-110 active:scale-95 transition-all cursor-pointer shrink-0"
-              >
-                <MoreVertical className="w-3.5 h-3.5" />
-                <span>Módulos (16)</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${mobileAdminMenuOpen ? 'rotate-180' : ''}`} />
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileAdminMenuOpen(!mobileAdminMenuOpen)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gold-gradient text-black font-black text-xs shadow-md hover:brightness-110 active:scale-95 transition-all cursor-pointer shrink-0"
+                >
+                  <MoreVertical className="w-3.5 h-3.5" />
+                  <span>{isMasterUser ? 'Módulos (16)' : 'Menú'}</span>
+                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${mobileAdminMenuOpen ? 'rotate-180' : ''}`} />
+                </button>
+              </div>
+            )}
 
             {/* DROPDOWN ACORDEÓN MOBILE DE MÓDULOS */}
-            {mobileAdminMenuOpen && (
+            {isStaffUser && mobileAdminMenuOpen && (
               <div className="md:hidden p-3 bg-[#0D0B08] border-b-2 border-[#D4AF37] max-h-[65vh] overflow-y-auto space-y-1.5 animate-fadeIn shadow-2xl z-40">
                 <span className="text-[10px] font-mono uppercase text-[#D4AF37] font-bold block mb-1 px-1">
-                  Selecciona el módulo del Panel Maestro:
+                  {isMasterUser ? 'Selecciona el módulo del Panel Maestro:' : 'Módulos de Representante:'}
                 </span>
-                {[
-                  { id: 'visual_editor', label: '1. Editor Visual Web (WYSIWYG)', icon: Layers, desc: 'Edición en vivo de la página web' },
-                  { id: 'designer', label: '2. Diseñador: Pedigrí y Credenciales', icon: Sliders, desc: 'Arrastrar coordenadas y textos' },
-                  { id: 'excel_database', label: '3. Base de Datos Excel / Perros', icon: FileSpreadsheet, desc: `Consultar ${dogs.length} registros oficiales` },
-                  { id: 'tramites', label: '4. Trámites en Línea Recibidos', icon: Inbox, desc: 'F1, Permanente, Homologación, Camada y Cambio de Propietario' },
-                  { id: 'directiva', label: '5. Directiva Ejecutiva INBR', icon: ShieldCheck, desc: 'Gestión de mesa directiva' },
-                  { id: 'judges', label: '6. Jueces Oficiales Homologados', icon: Award, desc: 'Listado y edición de jueces' },
-                  { id: 'representatives', label: '7. Representantes & Delegados', icon: Users, desc: 'Gestión y permisos de impresión' },
-                  { id: 'champions', label: '8. Campeones Oficiales & Puntos', icon: Trophy, desc: '17 campeones oficiales INBR' },
-                  { id: 'gallery', label: '9. Galería Oficial de Campeones', icon: ImageIcon, desc: 'Fotografías y pistas oficiales' },
-                  { id: 'special_edition', label: '10. Edición Especial de Pedigrí', icon: Sparkles, desc: 'Certificados dorados y plateados' },
-                  { id: 'certifications', label: '11. Nuestras Certificaciones', icon: FileText, desc: 'Notarías y sellos internacionales' },
-                  { id: 'search', label: '12. Búsqueda y Verificación', icon: Search, desc: 'Buscar por registro o microchip' },
-                  { id: 'litters', label: '13. Registro de Camadas y Videos', icon: Video, desc: 'Carga de camadas y cachorros' },
-                  { id: 'content', label: '14. Textos y Secciones CMS', icon: Edit3, desc: 'Títulos, avisos y visibilidad' },
-                  { id: 'activity_logs', label: '15. Auditoría y Logs Inmutables', icon: Lock, desc: 'Trazabilidad de modificaciones' },
-                  { id: 'publish_guide', label: '16. Guía de Publicación & Dominio', icon: Rocket, desc: 'Instrucciones para Hostinger y dominio' },
-                ].map((item) => {
+                {(isMasterUser
+                  ? [
+                      { id: 'visual_editor', label: '1. Editor Visual Web (WYSIWYG)', icon: Layers, desc: 'Edición en vivo de la página web' },
+                      { id: 'designer', label: '2. Diseñador: Pedigrí y Credenciales', icon: Sliders, desc: 'Arrastrar coordenadas y textos' },
+                      { id: 'excel_database', label: '3. Base de Datos Excel / Perros', icon: FileSpreadsheet, desc: `Consultar ${dogs.length} registros oficiales` },
+                      { id: 'tramites', label: '4. Trámites en Línea Recibidos', icon: Inbox, desc: 'F1, Permanente, Homologación, Camada y Cambio de Propietario' },
+                      { id: 'directiva', label: '5. Directiva Ejecutiva INBR', icon: ShieldCheck, desc: 'Gestión de mesa directiva' },
+                      { id: 'judges', label: '6. Jueces Oficiales Homologados', icon: Award, desc: 'Listado y edición de jueces' },
+                      { id: 'representatives', label: '7. Representantes & Delegados', icon: Users, desc: 'Gestión y permisos de impresión' },
+                      { id: 'champions', label: '8. Campeones Oficiales & Puntos', icon: Trophy, desc: '17 campeones oficiales INBR' },
+                      { id: 'gallery', label: '9. Galería Oficial de Campeones', icon: ImageIcon, desc: 'Fotografías y pistas oficiales' },
+                      { id: 'special_edition', label: '10. Edición Especial de Pedigrí', icon: Sparkles, desc: 'Certificados dorados y plateados' },
+                      { id: 'certifications', label: '11. Nuestras Certificaciones', icon: FileText, desc: 'Notarías y sellos internacionales' },
+                      { id: 'search', label: '12. Búsqueda y Verificación', icon: Search, desc: 'Buscar por registro o microchip' },
+                      { id: 'generator', label: 'Generador Oficial (PDF / JPG)', icon: FileDown, desc: 'Certificado, Genograma y Credencial PVC' },
+                      { id: 'litters', label: '13. Registro de Camadas y Videos', icon: Video, desc: 'Carga de camadas y cachorros' },
+                      { id: 'content', label: '14. Textos y Secciones CMS', icon: Edit3, desc: 'Títulos, avisos y visibilidad' },
+                      { id: 'activity_logs', label: '15. Auditoría y Logs Inmutables', icon: Lock, desc: 'Trazabilidad de modificaciones' },
+                      { id: 'publish_guide', label: '16. Guía de Publicación & Dominio', icon: Rocket, desc: 'Instrucciones para Hostinger y dominio' },
+                    ]
+                  : [
+                      { id: 'litters', label: '1. Registrar Camada en Vivo', icon: Video, desc: 'Carga de camadas y cachorros' },
+                      { id: 'generator', label: isCurrentRepAllowedToPrint ? '2. Generador / Imprimir' : '2. Vista Previa (Solo Lectura)', icon: FileText, desc: isCurrentRepAllowedToPrint ? 'Imprimir Certificado y Credencial PVC' : 'Impresión bloqueada (solo lectura)' },
+                      { id: 'tramites', label: '3. Trámites en Línea', icon: Inbox, desc: 'Solicitudes enviadas a Presidencia' },
+                      { id: 'search', label: '4. Consultar Registros', icon: Search, desc: 'Buscar por folio o microchip' },
+                    ]
+                ).map((item) => {
                   const Icon = item.icon;
                   const isAct = activeTab === item.id;
                   return (
@@ -2097,20 +2163,22 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
             {/* CONTENEDOR PRINCIPAL: SIDEBAR EN DESKTOP, OCULTO EN CELULARES              */}
             {/* ========================================================================= */}
             <div className="flex flex-1 min-h-[500px] md:min-h-[720px] overflow-hidden bg-[#0A0906]">
-              {/* COLLAPSIBLE SIDEBAR NAVIGATION: DESKTOP ONLY (hidden md:flex) */}
-              <div className="hidden md:flex shrink-0">
-                <AdminSidebar
-                  isCollapsed={isSidebarCollapsed}
-                  onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-                  activeTab={activeTab}
-                  onSelectTab={handleTabChange}
-                  isAdmin={isMasterUser}
-                  userRoleName={user?.name || 'Administrador Maestro'}
-                  dogsCount={dogs.length}
-                  pendingVouchersCount={vouchers.filter((v) => v.status === 'PENDING').length}
-                  activityLogsCount={activityLogs.length}
-                />
-              </div>
+              {/* COLLAPSIBLE SIDEBAR NAVIGATION: DESKTOP ONLY (hidden md:flex, Staff Only) */}
+              {isStaffUser && (
+                <div className="hidden md:flex shrink-0">
+                  <AdminSidebar
+                    isCollapsed={isSidebarCollapsed}
+                    onToggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
+                    activeTab={activeTab}
+                    onSelectTab={handleTabChange}
+                    isAdmin={isMasterUser}
+                    userRoleName={user?.name || 'Administrador Maestro'}
+                    dogsCount={dogs.length}
+                    pendingVouchersCount={vouchers.filter((v) => v.status === 'PENDING').length}
+                    activityLogsCount={activityLogs.length}
+                  />
+                </div>
+              )}
 
               {/* MAIN CONTENT AREA */}
               <main className="flex-1 overflow-y-auto max-h-[85vh] bg-[#070604] p-3 sm:p-6 custom-scrollbar space-y-6">
@@ -2333,14 +2401,15 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     <button
                       type="button"
                       onClick={() => {
+                        setNewDogMode('existing');
                         setIsNewDogFormOpen(true);
                         setActiveTab('search');
                       }}
                       className="flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/70 text-white font-black text-xs sm:text-sm active:scale-95 transition-all shadow cursor-pointer"
-                      title="Subir información y fotografía oficial de un ejemplar"
+                      title="Buscar un ejemplar registrado para subir su foto o dar de alta uno nuevo"
                     >
                       <Camera className="w-4 h-4" />
-                      <span>+ Subir Ejemplar con Foto</span>
+                      <span>+ Subir Foto / Ejemplar</span>
                     </button>
 
                     {onOpenExcelImporter && (
@@ -2463,6 +2532,12 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     </div>
                   </div>
 
+                  {dogActionMessage && (
+                    <div className="p-3 rounded-xl bg-emerald-950/80 border border-emerald-500 text-emerald-200 text-xs font-bold">
+                      {dogActionMessage}
+                    </div>
+                  )}
+
                   <div className="rounded-xl border border-neutral-800 overflow-x-auto max-h-80">
                     <table className="w-full text-left text-xs">
                       <thead className="bg-[#121212] text-neutral-400 font-mono uppercase tracking-wider sticky top-0 border-b border-neutral-800">
@@ -2494,38 +2569,50 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                     hasPhoto ? 'border-emerald-400 ring-1 ring-emerald-400/50' : 'border-neutral-700'
                                   }`}
                                 />
-                                <label
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1F180D] border border-[#D4AF37]/70 hover:bg-[#2E2312] text-[#FFE885] text-[10px] font-bold cursor-pointer whitespace-nowrap"
-                                  title="Subir o cambiar foto oficial de este ejemplar"
-                                >
-                                  {uploadingDbRowKey === rowKey ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Camera className="w-3 h-3 text-[#D4AF37]" />
-                                  )}
-                                  <span>{uploadingDbRowKey === rowKey ? 'Subiendo...' : hasPhoto ? 'Cambiar' : 'Subir Foto'}</span>
-                                  <input
-                                    type="file"
-                                    accept="image/*"
-                                    disabled={uploadingDbRowKey !== null}
-                                    onChange={async (e) => {
-                                      const f = e.target.files?.[0];
-                                      if (!f) return;
-                                      setUploadingDbRowKey(rowKey);
-                                      try {
-                                        const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
-                                        if (!url) return;
-                                        const targetKey = dog.storageKey || dog.regNumber;
-                                        if (targetKey) {
-                                          await updateDogRecord(targetKey, { imageUrl: url });
+                                {isMasterUser && (
+                                  <label
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1F180D] border border-[#D4AF37]/70 hover:bg-[#2E2312] text-[#FFE885] text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                    title="Subir o cambiar foto oficial de este ejemplar"
+                                  >
+                                    {uploadingDbRowKey === rowKey ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Camera className="w-3 h-3 text-[#D4AF37]" />
+                                    )}
+                                    <span>{uploadingDbRowKey === rowKey ? 'Subiendo...' : hasPhoto ? 'Cambiar' : 'Subir Foto'}</span>
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      disabled={uploadingDbRowKey !== null}
+                                      onChange={async (e) => {
+                                        const f = e.target.files?.[0];
+                                        if (!f) return;
+                                        setUploadingDbRowKey(rowKey);
+                                        try {
+                                          const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                                          if (!url) {
+                                            setDogActionMessage(`No se pudo procesar la foto para ${dog.name}.`);
+                                            return;
+                                          }
+                                          const targetKey = dog.storageKey || dog.regNumber;
+                                          if (targetKey) {
+                                            const res = await updateDogRecord(targetKey, { imageUrl: url });
+                                            if (res.success) {
+                                              setDogActionMessage(`✓ Fotografía de ${dog.name} actualizada. Ya visible al verificar y en genograma.`);
+                                              setTimeout(() => setDogActionMessage(null), 5000);
+                                            } else {
+                                              setDogActionMessage(`Error al guardar foto de ${dog.name}: ${res.error}`);
+                                            }
+                                          }
+                                        } finally {
+                                          setUploadingDbRowKey(null);
+                                          e.target.value = '';
                                         }
-                                      } finally {
-                                        setUploadingDbRowKey(null);
-                                      }
-                                    }}
-                                    className="hidden"
-                                  />
-                                </label>
+                                      }}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                )}
                               </div>
                             </td>
                             <td className="py-2.5 px-3 font-mono text-[10px]">
@@ -2588,15 +2675,31 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {isAuthenticated && (
+                    {isAuthenticated && isStaffUser && (
                       <button
                         type="button"
-                        onClick={() => setIsNewDogFormOpen((prev) => !prev)}
+                        onClick={() => {
+                          setIsNewDogFormOpen((prev) => {
+                            const next = !prev;
+                            if (next) setNewDogMode(isMasterUser ? 'existing' : 'new');
+                            return next;
+                          });
+                        }}
                         className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/70 text-white font-black text-xs transition-all shadow cursor-pointer"
-                        title="Subir manualmente la información y fotografía de un ejemplar a Supabase"
+                        title={
+                          isMasterUser
+                            ? 'Subir foto a un ejemplar existente o registrar uno nuevo en Supabase'
+                            : 'Registrar un ejemplar nuevo con su fotografía en Supabase'
+                        }
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>{isNewDogFormOpen ? 'Cerrar Alta Ejemplar' : '+ Subir Ejemplar con Foto'}</span>
+                        <span>
+                          {isNewDogFormOpen
+                            ? 'Cerrar Panel Alta / Foto'
+                            : isMasterUser
+                              ? '+ Ejemplar / Foto'
+                              : '+ Nuevo Ejemplar con Foto'}
+                        </span>
                       </button>
                     )}
                     {onOpenExcelImporter && isMasterUser && (
@@ -2616,8 +2719,275 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   </div>
                 </div>
 
-                {/* FORMULARIO: SUBIR / REGISTRAR NUEVO EJEMPLAR CON FOTO DIRECTO A SUPABASE */}
-                {isAuthenticated && isNewDogFormOpen && (
+                {dogActionMessage && (
+                  <div className="p-3.5 rounded-xl bg-emerald-950/80 border border-emerald-500 text-emerald-200 text-xs font-bold flex items-center justify-between gap-2">
+                    <span>{dogActionMessage}</span>
+                    <button
+                      type="button"
+                      onClick={() => setDogActionMessage(null)}
+                      className="text-emerald-300 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                {/* PANEL: SUBIR FOTO A EJEMPLAR EXISTENTE (SOLO MASTER) O REGISTRAR EJEMPLAR NUEVO CON FOTO */}
+                {isAuthenticated && isNewDogFormOpen && (() => {
+                  const effectiveDogMode: 'existing' | 'new' = isMasterUser ? newDogMode : 'new';
+                  const qNormExisting = normalizePedigreeText(existingPhotoQuery);
+                  const existingMatches = qNormExisting
+                    ? allPedigreeDogs.filter((d) =>
+                        normalizePedigreeText(`${d.name} ${d.regNumber} ${d.microchip} ${d.owner}`).includes(qNormExisting)
+                      ).slice(0, 25)
+                    : allPedigreeDogs.slice(0, 12);
+
+                  return (
+                  <div className="p-5 sm:p-6 rounded-2xl bg-[#12100B] border-2 border-emerald-500/70 shadow-xl space-y-4 animate-fadeIn">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-800">
+                      <div className="flex items-center gap-2">
+                        <Camera className="w-5 h-5 text-emerald-400" />
+                        <h5 className="text-sm sm:text-base font-black text-white font-serif-luxury">
+                          {effectiveDogMode === 'existing'
+                            ? 'Buscar Ejemplar ya Registrado y Subir Solo su Foto'
+                            : 'Registrar Nuevo Ejemplar con Fotografía Oficial'}
+                        </h5>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsNewDogFormOpen(false)}
+                        className="text-xs text-neutral-400 hover:text-white cursor-pointer"
+                      >
+                        Cerrar ✕
+                      </button>
+                    </div>
+
+                    {isMasterUser && (
+                      <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-xl bg-black border border-neutral-800">
+                        <button
+                          type="button"
+                          onClick={() => setNewDogMode('existing')}
+                          className={`flex-1 min-w-[210px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                            effectiveDogMode === 'existing'
+                              ? 'bg-emerald-600 text-white shadow'
+                              : 'text-neutral-300 hover:text-white hover:bg-neutral-900'
+                          }`}
+                        >
+                          <Search className="w-4 h-4" />
+                          <span>Ya está registrado (Solo buscar y subir foto)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNewDogMode('new')}
+                          className={`flex-1 min-w-[210px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-black transition-all cursor-pointer ${
+                            effectiveDogMode === 'new'
+                              ? 'bg-gold-gradient text-black shadow'
+                              : 'text-neutral-300 hover:text-white hover:bg-neutral-900'
+                          }`}
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Registrar ejemplar nuevo con su foto</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {effectiveDogMode === 'existing' ? (
+                      <div className="space-y-4">
+                        <p className="text-xs text-neutral-400">
+                          Busca al perro por nombre, folio INBR o microchip, selecciónalo de la lista y sube únicamente su fotografía sin tener que volver a llenar sus datos.
+                        </p>
+
+                        <div className="relative">
+                          <Search className="w-4 h-4 text-[#D4AF37] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            value={existingPhotoQuery}
+                            onChange={(e) => setExistingPhotoQuery(e.target.value)}
+                            placeholder="Buscar ejemplar existente por Nombre, Folio INBR o Microchip..."
+                            className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-black border-2 border-[#D4AF37]/60 text-white text-xs font-mono focus:outline-none focus:border-[#FFE885]"
+                          />
+                          {existingPhotoQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setExistingPhotoQuery('')}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-white cursor-pointer"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="max-h-56 overflow-y-auto rounded-xl border border-neutral-800 bg-black/70 divide-y divide-neutral-800/70">
+                          {existingMatches.length === 0 ? (
+                            <div className="p-4 text-center text-xs text-neutral-400">
+                              No se encontró "{existingPhotoQuery}". Si aún no existe en la base, cambia a "Registrar ejemplar nuevo con su foto".
+                            </div>
+                          ) : (
+                            existingMatches.map((dog, idx) => {
+                              const key = dog.storageKey || dog.regNumber || `${dog.name}_${idx}`;
+                              const isSel =
+                                selectedExistingForPhoto &&
+                                (selectedExistingForPhoto.storageKey || selectedExistingForPhoto.regNumber) ===
+                                  (dog.storageKey || dog.regNumber);
+                              const hasPic = hasRealSpecimenPhoto(dog.imageUrl);
+                              return (
+                                <button
+                                  key={key}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedExistingForPhoto(dog);
+                                    setExistingPhotoUrlDraft(hasPic ? dog.imageUrl : '');
+                                  }}
+                                  className={`w-full flex items-center gap-3 p-2.5 text-left transition-colors cursor-pointer ${
+                                    isSel
+                                      ? 'bg-emerald-950/70 border-l-4 border-emerald-400'
+                                      : 'hover:bg-neutral-900/80'
+                                  }`}
+                                >
+                                  <img
+                                    src={dog.imageUrl}
+                                    alt={dog.name}
+                                    className={`w-10 h-10 rounded-lg object-cover border shrink-0 ${
+                                      hasPic ? 'border-emerald-400' : 'border-neutral-700'
+                                    }`}
+                                  />
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="text-xs font-black text-white truncate">{dog.name}</span>
+                                      <span className="text-[10px] font-mono text-[#FFE885] px-1.5 py-0.5 rounded bg-neutral-900 border border-[#D4AF37]/40">
+                                        {dog.regNumber || 'GENOGRAMA'}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-neutral-400 truncate">
+                                      {dog.breed} • {dog.country || 'México'} • Chip: {dog.microchip || '—'}
+                                    </div>
+                                  </div>
+                                  <span
+                                    className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 ${
+                                      hasPic
+                                        ? 'bg-emerald-950 text-emerald-300 border-emerald-600/60'
+                                        : 'bg-amber-950/60 text-amber-300 border-amber-600/50'
+                                    }`}
+                                  >
+                                    {hasPic ? 'Con foto' : 'Sin foto'}
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+
+                        {selectedExistingForPhoto && (
+                          <div className="p-4 rounded-xl bg-black/80 border-2 border-emerald-500/70 flex flex-col sm:flex-row items-center gap-4 animate-fadeIn">
+                            <div className="w-24 h-24 rounded-xl overflow-hidden border-2 border-[#D4AF37] bg-neutral-950 shrink-0">
+                              <img
+                                src={selectedExistingForPhoto.imageUrl}
+                                alt={selectedExistingForPhoto.name}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <div className="flex-1 w-full space-y-2 text-xs">
+                              <div>
+                                <div className="text-sm font-black text-white">
+                                  {selectedExistingForPhoto.name}{' '}
+                                  <span className="text-xs font-mono text-[#FFE885]">
+                                    ({selectedExistingForPhoto.regNumber || 'Genograma'})
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-neutral-400">
+                                  {selectedExistingForPhoto.breed} • Propietario: {selectedExistingForPhoto.owner}
+                                </div>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gold-gradient text-black font-black text-xs cursor-pointer hover:brightness-110 shadow">
+                                  {isUploadingExistingPhoto ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <UploadCloud className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>
+                                    {isUploadingExistingPhoto
+                                      ? 'Subiendo foto...'
+                                      : hasRealSpecimenPhoto(selectedExistingForPhoto.imageUrl)
+                                        ? 'Cambiar Foto del Ejemplar'
+                                        : 'Seleccionar y Subir Foto'}
+                                  </span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={isUploadingExistingPhoto || isSavingExistingPhotoUrl}
+                                    onChange={async (e) => {
+                                      const f = e.target.files?.[0];
+                                      if (!f) return;
+                                      setIsUploadingExistingPhoto(true);
+                                      try {
+                                        const uploadedUrl = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                                        if (!uploadedUrl) {
+                                          setDogActionMessage('No se pudo procesar ni subir la fotografía. Intenta con otra imagen.');
+                                          return;
+                                        }
+                                        const targetKey = selectedExistingForPhoto.storageKey || selectedExistingForPhoto.regNumber;
+                                        const res = await updateDogRecord(targetKey, { imageUrl: uploadedUrl });
+                                        setSelectedExistingForPhoto((prev) => (prev ? { ...prev, imageUrl: uploadedUrl } : prev));
+                                        setExistingPhotoUrlDraft(uploadedUrl);
+                                        if (res.success) {
+                                          setDogActionMessage(
+                                            `✓ Fotografía de ${selectedExistingForPhoto.name} guardada. Ya visible en Verificación y Genograma.`
+                                          );
+                                          setTimeout(() => setDogActionMessage(null), 5000);
+                                        } else {
+                                          setDogActionMessage(`Error guardando foto en Supabase: ${res.error}`);
+                                        }
+                                      } finally {
+                                        setIsUploadingExistingPhoto(false);
+                                        e.target.value = '';
+                                      }
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="url"
+                                  value={existingPhotoUrlDraft}
+                                  onChange={(e) => setExistingPhotoUrlDraft(e.target.value)}
+                                  placeholder="O pega URL directa de la foto (https://...)"
+                                  className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-[#0B0B0B] border border-neutral-800 text-[11px] font-mono text-neutral-200"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={!existingPhotoUrlDraft.trim() || isSavingExistingPhotoUrl}
+                                  onClick={async () => {
+                                    if (!existingPhotoUrlDraft.trim()) return;
+                                    setIsSavingExistingPhotoUrl(true);
+                                    try {
+                                      const cleanUrl = existingPhotoUrlDraft.trim();
+                                      const targetKey = selectedExistingForPhoto.storageKey || selectedExistingForPhoto.regNumber;
+                                      const res = await updateDogRecord(targetKey, { imageUrl: cleanUrl });
+                                      setSelectedExistingForPhoto((prev) => (prev ? { ...prev, imageUrl: cleanUrl } : prev));
+                                      if (res.success) {
+                                        setDogActionMessage(`✓ URL de fotografía guardada para ${selectedExistingForPhoto.name}.`);
+                                        setTimeout(() => setDogActionMessage(null), 5000);
+                                      } else {
+                                        setDogActionMessage(`Error al guardar URL: ${res.error}`);
+                                      }
+                                    } finally {
+                                      setIsSavingExistingPhotoUrl(false);
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-[11px] cursor-pointer disabled:opacity-50"
+                                >
+                                  Guardar URL
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
@@ -2742,6 +3112,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                   }
                                 } finally {
                                   setIsUploadingNewDogPhoto(false);
+                                  e.target.value = '';
                                 }
                               }}
                               className="hidden"
@@ -2950,7 +3321,10 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       </button>
                     </div>
                   </form>
-                )}
+                    )}
+                  </div>
+                  );
+                })()}
 
                 {/* Search Bar & Cross-Table / Country Filter Controls */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
@@ -3135,7 +3509,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 </span>
                               </div>
                             </div>
-                            {isAuthenticated && (
+                            {isAuthenticated && isMasterUser && (
                               <label className="w-full flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F180D] border border-[#D4AF37]/80 hover:bg-[#2C2213] text-[#FFE885] font-bold text-xs cursor-pointer transition-all shadow">
                                 {isUploadingQuickPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5 text-[#D4AF37]" />}
                                 <span>
@@ -3169,6 +3543,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                       }
                                     } finally {
                                       setIsUploadingQuickPhoto(false);
+                                      e.target.value = '';
                                     }
                                   }}
                                   className="hidden"
@@ -3223,8 +3598,16 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 }}
                                 className="flex items-center gap-2 px-5 py-3 rounded-xl bg-gold-gradient text-black font-black text-xs sm:text-sm hover:brightness-110 active:scale-95 transition-all shadow-[0_0_20px_rgba(212,175,55,0.4)] cursor-pointer"
                               >
-                                <FileDown className="w-4 h-4 text-black" />
-                                <span>Generar Documento (PDF / JPG)</span>
+                                {isCurrentRepAllowedToPrint ? (
+                                  <FileDown className="w-4 h-4 text-black" />
+                                ) : (
+                                  <Eye className="w-4 h-4 text-black" />
+                                )}
+                                <span>
+                                  {isCurrentRepAllowedToPrint
+                                    ? 'Generar Documento (PDF / JPG)'
+                                    : 'Vista Previa Documento (Solo Lectura)'}
+                                </span>
                               </button>
 
                               {onOpenCertificateModal && (
@@ -3460,6 +3843,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                                 }
                                               } finally {
                                                 setIsUploadingEditPhoto(false);
+                                                e.target.value = '';
                                               }
                                             }}
                                             className="hidden"
@@ -3877,46 +4261,49 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       Cargar SASHA
                     </button>
 
-                    <label
-                      className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/70 text-white font-black text-xs cursor-pointer shadow"
-                      title="Subir o cambiar fotografía oficial de este ejemplar"
-                    >
-                      {isUploadingGenPhoto ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Camera className="w-3.5 h-3.5" />
-                      )}
-                      <span>{isUploadingGenPhoto ? 'Subiendo Foto...' : 'Subir / Cambiar Foto'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={isUploadingGenPhoto}
-                        onChange={async (e) => {
-                          const f = e.target.files?.[0];
-                          if (!f || !selectedDog) return;
-                          setIsUploadingGenPhoto(true);
-                          try {
-                            const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
-                            if (!url) {
-                              setGeneratorStatusText('No se pudo subir la foto al servidor.');
-                              return;
+                    {isMasterUser && (
+                      <label
+                        className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/70 text-white font-black text-xs cursor-pointer shadow"
+                        title="Subir o cambiar fotografía oficial de este ejemplar"
+                      >
+                        {isUploadingGenPhoto ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Camera className="w-3.5 h-3.5" />
+                        )}
+                        <span>{isUploadingGenPhoto ? 'Subiendo Foto...' : 'Subir / Cambiar Foto'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={isUploadingGenPhoto}
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f || !selectedDog) return;
+                            setIsUploadingGenPhoto(true);
+                            try {
+                              const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                              if (!url) {
+                                setGeneratorStatusText('No se pudo subir la foto al servidor.');
+                                return;
+                              }
+                              const targetKey = selectedDog.storageKey || selectedDog.regNumber;
+                              const res = await updateDogRecord(targetKey, { imageUrl: url });
+                              setSelectedDog((prev) => (prev ? { ...prev, imageUrl: url } : prev));
+                              setGeneratorStatusText(
+                                res.success
+                                  ? `✓ Foto de ${selectedDog.name} actualizada en Certificado, Genograma, Credencial y Verificación.`
+                                  : `✓ Foto cargada en vista previa (${res.error || 'revisa conexión'}).`
+                              );
+                              setTimeout(() => setGeneratorStatusText(''), 4000);
+                            } finally {
+                              setIsUploadingGenPhoto(false);
+                              e.target.value = '';
                             }
-                            const targetKey = selectedDog.storageKey || selectedDog.regNumber;
-                            const res = await updateDogRecord(targetKey, { imageUrl: url });
-                            setSelectedDog((prev) => (prev ? { ...prev, imageUrl: url } : prev));
-                            setGeneratorStatusText(
-                              res.success
-                                ? `✓ Foto de ${selectedDog.name} actualizada en Certificado, Genograma, Credencial y Verificación.`
-                                : `✓ Foto cargada en vista previa (${res.error || 'revisa conexión'}).`
-                            );
-                            setTimeout(() => setGeneratorStatusText(''), 4000);
-                          } finally {
-                            setIsUploadingGenPhoto(false);
-                          }
-                        }}
-                        className="hidden"
-                      />
-                    </label>
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
                   </div>
                 </div>
 
@@ -4021,53 +4408,62 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       </div>
                     )}
 
-                    {/* Export Buttons */}
-                    <button
-                      type="button"
-                      onClick={handleExportDocumentJpg}
-                      disabled={isExportingJpg || isExportingPdf}
-                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 transition-all shadow cursor-pointer disabled:opacity-50"
-                    >
-                      {isExportingJpg ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Generando...</span>
-                        </>
-                      ) : (
-                        <>
-                          <ImageIcon className="w-3.5 h-3.5" />
-                          <span>JPG 300 DPI</span>
-                        </>
-                      )}
-                    </button>
+                    {/* Export Buttons (EXCLUSIVOS DE REPRESENTANTES AUTORIZADOS Y MASTER) */}
+                    {isCurrentRepAllowedToPrint ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleExportDocumentJpg}
+                          disabled={isExportingJpg || isExportingPdf}
+                          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 transition-all shadow cursor-pointer disabled:opacity-50"
+                        >
+                          {isExportingJpg ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Generando...</span>
+                            </>
+                          ) : (
+                            <>
+                              <ImageIcon className="w-3.5 h-3.5" />
+                              <span>JPG 300 DPI</span>
+                            </>
+                          )}
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={handleExportDocumentPdf}
-                      disabled={isExportingPdf || isExportingJpg}
-                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1E190E] border border-[#D4AF37] hover:bg-[#2A2312] transition-all shadow cursor-pointer disabled:opacity-50"
-                    >
-                      {isExportingPdf ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFE885]" />
-                          <span>Compilando...</span>
-                        </>
-                      ) : (
-                        <>
-                          <FileDown className="w-3.5 h-3.5 text-[#FFE885]" />
-                          <span>Descargar PDF</span>
-                        </>
-                      )}
-                    </button>
+                        <button
+                          type="button"
+                          onClick={handleExportDocumentPdf}
+                          disabled={isExportingPdf || isExportingJpg}
+                          className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1E190E] border border-[#D4AF37] hover:bg-[#2A2312] transition-all shadow cursor-pointer disabled:opacity-50"
+                        >
+                          {isExportingPdf ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FFE885]" />
+                              <span>Compilando...</span>
+                            </>
+                          ) : (
+                            <>
+                              <FileDown className="w-3.5 h-3.5 text-[#FFE885]" />
+                              <span>Descargar PDF</span>
+                            </>
+                          )}
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={handlePrintDocument}
-                      className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-neutral-300 bg-neutral-900 border border-neutral-700 hover:text-white hover:border-[#D4AF37] transition-all cursor-pointer"
-                    >
-                      <Printer className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Imprimir</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={handlePrintDocument}
+                          className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-neutral-300 bg-neutral-900 border border-neutral-700 hover:text-white hover:border-[#D4AF37] transition-all cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Imprimir</span>
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-black/80 border border-[#D4AF37]/50 text-[11px] font-mono text-[#FFE885]">
+                        <Lock className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                        <span>Solo Lectura • Impresión reservada a Representantes autorizados</span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -4076,6 +4472,26 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     {generatorStatusText}
                   </div>
                 )}
+
+                {!isCurrentRepAllowedToPrint && (
+                  <style>{`
+                    @media print {
+                      .protected-generator-stage {
+                        display: none !important;
+                      }
+                    }
+                  `}</style>
+                )}
+
+                <div
+                  onContextMenu={(e) => {
+                    if (!isCurrentRepAllowedToPrint) e.preventDefault();
+                  }}
+                  onDragStart={(e) => {
+                    if (!isCurrentRepAllowedToPrint) e.preventDefault();
+                  }}
+                  className={`protected-generator-stage space-y-6 ${!isCurrentRepAllowedToPrint ? 'select-none' : ''}`}
+                >
 
                 {/* VISTA 1 / 3: FRENTE OFICIAL INBR (#admin-printable-front) */}
                 {(generatorSide === 'front' || generatorSide === 'both') && (
@@ -4276,6 +4692,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     </div>
                   </div>
                 )}
+                </div>
               </div>
               );
             })()}

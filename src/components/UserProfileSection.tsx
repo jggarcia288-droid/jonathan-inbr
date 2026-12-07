@@ -37,6 +37,10 @@ export const UserProfileSection: React.FC<UserProfileSectionProps> = ({
   const { content } = useDynamicContent();
   const { dogs } = useRegistry();
 
+  const canPrintOfficial = Boolean(
+    isAuthenticated && (user?.role === 'MASTER' || (user?.role === 'REPRESENTATIVE' && user?.canPrint === true))
+  );
+
   // Pick up dogs belonging to current user or sample verified dogs
   const userDogs = dogs.filter((d) => {
     if (user?.role === 'MASTER') return true;
@@ -70,7 +74,7 @@ export const UserProfileSection: React.FC<UserProfileSectionProps> = ({
           </h2>
 
           <p className="text-neutral-300 text-sm sm:text-base leading-relaxed">
-            {content.profileSubtitle || 'Consulta tus ejemplares oficiales, descarga de certificados digitales, credenciales PVC y seguimiento de trámites en tiempo real.'}
+            {content.profileSubtitle || 'Consulta tus ejemplares oficiales, vista previa de certificados y credenciales PVC, y seguimiento de trámites en tiempo real (impresión exclusiva de Representantes autorizados).'}
           </p>
         </div>
 
@@ -161,7 +165,7 @@ export const UserProfileSection: React.FC<UserProfileSectionProps> = ({
                 Ejemplares Registrados & Documentos Disponibles
               </h4>
               <p className="text-xs text-neutral-400">
-                Haz clic en cualquier ejemplar para abrir su Certificado Oficial de Pedigrí o Credencial PVC.
+                Haz clic en cualquier ejemplar para consultar en pantalla su Certificado Oficial o Credencial PVC{!canPrintOfficial ? ' (solo lectura; la impresión es exclusiva de Representantes autorizados)' : ''}.
               </p>
             </div>
             <button
@@ -202,8 +206,9 @@ export const UserProfileSection: React.FC<UserProfileSectionProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold bg-[#1C160B] border border-[#D4AF37]/50 text-[#FFE885] group-hover:bg-gold-gradient group-hover:text-black transition-all">
-                    Ver Pedigrí
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold bg-[#1C160B] border border-[#D4AF37]/50 text-[#FFE885] group-hover:bg-gold-gradient group-hover:text-black transition-all">
+                    {!canPrintOfficial && <Lock className="w-3 h-3" />}
+                    <span>{canPrintOfficial ? 'Ver / Imprimir Pedigrí' : 'Ver (Solo Lectura)'}</span>
                   </span>
                 </div>
               </div>

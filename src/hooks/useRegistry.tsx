@@ -770,7 +770,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       ? patch.regNumber.replace(/\*/g, '').trim().toUpperCase()
       : targetReg;
 
-    const currentDog = allRecords.find(
+    const currentDog = mergedRecordsWithPresets.find(
       (d) =>
         getDogStorageMapKey(d) === targetAlnum ||
         normalizePedigreeAlnum(d.regNumber) === targetAlnum ||
@@ -863,10 +863,13 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
           return d;
         });
-        if (!foundInList && currentDog) {
-          return [{ ...currentDog, ...patch }, ...nextList];
+        const finalRecords = !foundInList && currentDog ? [{ ...currentDog, ...patch }, ...nextList] : nextList;
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem(LOCAL_STORAGE_DOGS_KEY, JSON.stringify(finalRecords));
+          } catch {}
         }
-        return nextList;
+        return finalRecords;
       });
       return { success: true };
     } catch (err: any) {

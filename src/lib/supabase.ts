@@ -761,27 +761,86 @@ export interface EmailDispatchStatus {
   error?: string;
 }
 
+async function compressImageForUpload(file: File, maxDim: number = 1200, quality: number = 0.85): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const rawDataUrl = String(e.target?.result || '');
+      if (!rawDataUrl) {
+        resolve('');
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        try {
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, width);
+          canvas.height = Math.max(1, height);
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+            return;
+          }
+        } catch {}
+        resolve(rawDataUrl);
+      };
+      img.onerror = () => resolve(rawDataUrl);
+      img.src = rawDataUrl;
+    };
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
+}
+
 export async function uploadTramiteAttachment(
   file: File,
   bucket: string = SUPABASE_BUCKETS.FOTOS_REGISTROS
 ): Promise<string | null> {
-  try {
-    const base64Data = await new Promise<string>((resolve, reject) => {
+  const isImage =
+    file.type.startsWith('image/') ||
+    /\.(jpg|jpeg|png|webp|gif|bmp|heic|heif)$/i.test(file.name || '');
+
+  let payloadDataUrl = '';
+  let uploadContentType = file.type || 'application/octet-stream';
+  let uploadFilename = file.name || 'archivo.jpg';
+
+  if (isImage) {
+    payloadDataUrl = await compressImageForUpload(file, 1200, 0.85);
+    if (payloadDataUrl.startsWith('data:image/jpeg')) {
+      uploadContentType = 'image/jpeg';
+      uploadFilename = (file.name || 'foto').replace(/\.[^.]+$/, '') + '.jpg';
+    }
+  } else {
+    payloadDataUrl = await new Promise<string>((resolve) => {
       const reader = new FileReader();
       reader.onloadend = () => resolve(String(reader.result || ''));
-      reader.onerror = reject;
+      reader.onerror = () => resolve('');
       reader.readAsDataURL(file);
     });
-    if (!base64Data) return null;
+  }
 
+  if (!payloadDataUrl) return null;
+
+  try {
     const res = await fetch('/api/storage/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        imageBase64: base64Data,
-        filename: file.name,
+        imageBase64: payloadDataUrl,
+        filename: uploadFilename,
         bucket,
-        contentType: file.type || 'application/octet-stream',
+        contentType: uploadContentType,
       }),
     });
     if (res.ok) {
@@ -789,21 +848,26 @@ export async function uploadTramiteAttachment(
       if (json?.publicUrl) return String(json.publicUrl);
     }
   } catch (err) {
-    console.warn('uploadTramiteAttachment fallback:', err);
+    console.warn('uploadTramiteAttachment server fallback:', err);
   }
 
   try {
-    const ext = file.name.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'bin';
+    const ext = uploadFilename.split('.').pop()?.replace(/[^a-zA-Z0-9]/g, '') || 'jpg';
     const path = `tramite_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
-    const { data, error } = await supabase.storage.from(bucket).upload(path, file, {
-      contentType: file.type || 'application/octet-stream',
+    const blob = isImage ? await (await fetch(payloadDataUrl)).blob() : file;
+    const { data, error } = await supabase.storage.from(bucket).upload(path, blob, {
+      contentType: uploadContentType,
       upsert: true,
     });
     if (!error && data?.path) {
       const { data: pub } = supabase.storage.from(bucket).getPublicUrl(data.path);
-      return pub?.publicUrl || null;
+      if (pub?.publicUrl) return pub.publicUrl;
     }
   } catch {}
+
+  if (isImage && payloadDataUrl.startsWith('data:image/')) {
+    return payloadDataUrl;
+  }
   return null;
 }
 

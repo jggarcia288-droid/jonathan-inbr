@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { DogRecord } from '../data/registryData';
 import { useDogQrCode } from '../utils/qrCodeGenerator';
+import { useAuth } from '../hooks/useAuth';
 import { ExternalLink, Copy, Check, Download, QrCode as QrIcon, ShieldCheck, Sparkles } from 'lucide-react';
 
 interface PedigreeQrBadgeProps {
@@ -21,6 +22,10 @@ export const PedigreeQrBadge: React.FC<PedigreeQrBadgeProps> = ({
   onNavigateToVerification,
 }) => {
   const { qrDataUrl, verificationUrl, isLoading } = useDogQrCode(dog);
+  const { user, isAuthenticated } = useAuth();
+  const canDownloadQr = Boolean(
+    isAuthenticated && (user?.role === 'MASTER' || (user?.role === 'REPRESENTATIVE' && user?.canPrint === true))
+  );
   const [showPreviewModal, setShowPreviewModal] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -43,7 +48,7 @@ export const PedigreeQrBadge: React.FC<PedigreeQrBadgeProps> = ({
 
   const handleDownloadQr = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!qrDataUrl) return;
+    if (!canDownloadQr || !qrDataUrl) return;
     const link = document.createElement('a');
     link.href = qrDataUrl;
     link.download = `QR_INBR_${(dog.microchip || dog.regNumber || 'pedigree').replace(/[^a-zA-Z0-9_-]/g, '')}.png`;
@@ -188,15 +193,17 @@ export const PedigreeQrBadge: React.FC<PedigreeQrBadgeProps> = ({
                 <span>{copied ? 'Copiado' : 'Copiar URL'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleDownloadQr}
-                className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-neutral-900 border border-neutral-700 text-neutral-300 font-bold text-xs hover:text-white hover:border-neutral-500 active:scale-95 transition-all"
-                title="Descargar imagen PNG del QR"
-              >
-                <Download className="w-4 h-4" />
-                <span>PNG</span>
-              </button>
+              {canDownloadQr && (
+                <button
+                  type="button"
+                  onClick={handleDownloadQr}
+                  className="flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-neutral-900 border border-neutral-700 text-neutral-300 font-bold text-xs hover:text-white hover:border-neutral-500 active:scale-95 transition-all"
+                  title="Descargar imagen PNG del QR"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>PNG</span>
+                </button>
+              )}
             </div>
 
             <button

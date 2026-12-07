@@ -1081,7 +1081,7 @@ export const DEFAULT_DYNAMIC_CONTENT: DynamicContentConfig = {
 
   // Mi Perfil
   profileTitle: 'Mi Perfil de Criador & Propietario',
-  profileSubtitle: 'Consulta tus ejemplares oficiales, descarga de certificados digitales, credenciales PVC y seguimiento de trámites.',
+  profileSubtitle: 'Consulta tus ejemplares oficiales, vista previa de certificados y credenciales PVC y seguimiento de trámites en tiempo real.',
   profileBadge: 'PORTAL DE AFILIADO & AUTENTICACIÓN',
 
   // Footer

@@ -613,11 +613,32 @@ async function startServer() {
         return;
       }
 
-      const { data: updatedRows, error } = await client
+      const variants = Array.from(
+        new Set([
+          cleanTarget,
+          `*${cleanTarget}*`,
+          cleanTarget.replace(/^INBR[-_\s]*/i, ''),
+          `INBR-${cleanTarget.replace(/^INBR[-_\s]*/i, '')}`,
+        ])
+      ).filter(Boolean);
+
+      let { data: updatedRows, error } = await client
         .from('perros')
         .update(dbPatch)
-        .in('numero_registro', [cleanTarget, `*${cleanTarget}*`])
+        .in('numero_registro', variants)
         .select('numero_registro');
+
+      if (!error && (!updatedRows || updatedRows.length === 0)) {
+        const stripped = cleanTarget.replace(/^INBR[-_\s]*/i, '');
+        const { data: ilikeRows, error: ilikeErr } = await client
+          .from('perros')
+          .update(dbPatch)
+          .ilike('numero_registro', `%${stripped}`)
+          .select('numero_registro');
+        if (!ilikeErr && ilikeRows && ilikeRows.length > 0) {
+          updatedRows = ilikeRows;
+        }
+      }
 
       if (error) {
         res.status(500).json({ success: false, error: error.message });

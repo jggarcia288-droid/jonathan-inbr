@@ -111,7 +111,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
 
   const isMasterAdmin = Boolean(isAuthenticated && user?.role === 'MASTER');
   const canDownloadOrPrint = Boolean(
-    isAuthenticated && (user?.role === 'MASTER' || (user?.role === 'REPRESENTATIVE' && user?.canPrint !== false))
+    isAuthenticated && (user?.role === 'MASTER' || (user?.role === 'REPRESENTATIVE' && user?.canPrint === true))
   );
 
   const [orientation, setOrientation] = useState<'vertical' | 'horizontal'>(
@@ -732,6 +732,14 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
             page-break-after: always !important;
             break-after: page !important;
           }
+          ${!canDownloadOrPrint ? `
+            .protected-view-only {
+              display: none !important;
+            }
+            .print-locked-notice {
+              display: flex !important;
+            }
+          ` : ''}
         }
       `}</style>
 
@@ -828,10 +836,15 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
               )}
 
               {!canDownloadOrPrint && (
-                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/70 border border-[#D4AF37]/50 text-[#FFE885] text-[11px] font-mono">
+                <button
+                  type="button"
+                  onClick={() => setShowRestrictedModal(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-black/80 border border-[#D4AF37]/60 text-[#FFE885] text-[11px] font-mono hover:bg-[#1E190E] transition-colors cursor-pointer"
+                  title="Impresión y descarga bloqueadas para propietarios; solo representantes autorizados"
+                >
                   <Lock className="w-3.5 h-3.5 text-[#D4AF37]" />
-                  <span>Solo Lectura</span>
-                </div>
+                  <span>Solo Lectura • Descarga Bloqueada</span>
+                </button>
               )}
 
               {canDownloadOrPrint && (
@@ -1182,10 +1195,32 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
           </div>
         )}
 
+        {/* Print Lock Notice shown ONLY if an unauthorized owner tries browser Ctrl+P */}
+        {!canDownloadOrPrint && (
+          <div className="print-locked-notice hidden flex-col items-center justify-center p-12 text-center bg-white text-black">
+            <h2 className="text-xl font-black uppercase mb-2">
+              IMPRESIÓN RESTRINGIDA — INTERNATIONAL BREEDS REGISTRY (INBR)
+            </h2>
+            <p className="text-sm max-w-md">
+              Los propietarios únicamente tienen acceso a consulta visual en pantalla. La impresión y descarga de registros y credenciales oficiales está reservada a Representantes autorizados y Presidencia INBR.
+            </p>
+          </div>
+        )}
+
         {/* ========================================================================= */}
         {/* ARTBOARD STAGE — 1:1 FIXED PIXEL ARTBOARDS SCALED CLEANLY TO VIEWPORT     */}
         {/* ========================================================================= */}
-        <div className="p-3 sm:p-6 bg-[#070707] space-y-6 print:p-0 print:bg-white">
+        <div
+          onContextMenu={(e) => {
+            if (!canDownloadOrPrint) e.preventDefault();
+          }}
+          onDragStart={(e) => {
+            if (!canDownloadOrPrint) e.preventDefault();
+          }}
+          className={`protected-view-only p-3 sm:p-6 bg-[#070707] space-y-6 print:p-0 print:bg-white ${
+            !canDownloadOrPrint ? 'select-none' : ''
+          }`}
+        >
           {/* 1. FRENTE OFICIAL */}
           {(side === 'front' || side === 'both') && (
             <div className={side === 'both' ? 'page-break-after' : ''}>
@@ -1338,7 +1373,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
           {/* 6. ÁRBOL INTERACTIVO 4G */}
           {side === 'tree' && (
             <div className="min-h-[600px]">
-              <InteractivePedigreeTree dog={dog} />
+              <InteractivePedigreeTree dog={dog} showExportButton={canDownloadOrPrint} />
             </div>
           )}
         </div>
@@ -1387,9 +1422,9 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2 text-xs font-mono text-neutral-400">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <span>Ejemplar Oficial INBR • Validación criptográfica activa</span>
+            <div className="flex items-center gap-2 text-xs font-mono text-neutral-300 bg-black/60 px-3 py-2 rounded-xl border border-[#D4AF37]/40">
+              <Lock className="w-4 h-4 text-[#D4AF37] shrink-0" />
+              <span>Solo Lectura • Impresión y descarga exclusivas de Representantes autorizados INBR</span>
             </div>
           )}
         </div>

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { DogRecord } from '../data/registryData';
 import { useRegistry } from '../context/RegistryContext';
+import { useAuth } from '../hooks/useAuth';
 import { buildEightGenPedigree, EightGenPedigree, findDirectDescendants, getRecordKey } from '../utils/pedigreeResolver';
 import { resolveDogLevel, TIER_THEMES } from '../utils/documentThemes';
 import { hasRealSpecimenPhoto } from '../utils/breedImages';
@@ -60,6 +61,12 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
   showExportButton = true,
 }) => {
   const { allPedigreeDogs: allDogs } = useRegistry();
+  const { user, isAuthenticated } = useAuth();
+  const canExportTree = Boolean(
+    showExportButton &&
+      isAuthenticated &&
+      (user?.role === 'MASTER' || (user?.role === 'REPRESENTATIVE' && user?.canPrint === true))
+  );
 
   // Active root dog (supports internal backward navigation to inspect any ancestor's 4G tree)
   const [activeDog, setActiveDog] = useState<DogRecord>(dog);
@@ -507,7 +514,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
 
   // Export Full 4G Tree as Unclipped PNG Image
   const handleExportTreeImage = async () => {
-    if (!treeContentRef.current || isExporting) return;
+    if (!canExportTree || !treeContentRef.current || isExporting) return;
     setIsExporting(true);
     try {
       const originalZoom = zoom;
@@ -979,7 +986,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
             <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
 
-          {showExportButton && (
+          {canExportTree && (
             <button
               type="button"
               onClick={handleExportTreeImage}
