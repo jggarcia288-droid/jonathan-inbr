@@ -242,6 +242,8 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   const [isSavingDogEdit, setIsSavingDogEdit] = useState<boolean>(false);
   const [isUploadingEditPhoto, setIsUploadingEditPhoto] = useState<boolean>(false);
   const [isUploadingQuickPhoto, setIsUploadingQuickPhoto] = useState<boolean>(false);
+  const [isUploadingGenPhoto, setIsUploadingGenPhoto] = useState<boolean>(false);
+  const [uploadingDbRowKey, setUploadingDbRowKey] = useState<string | null>(null);
 
   const [isNewDogFormOpen, setIsNewDogFormOpen] = useState<boolean>(false);
   const [isSavingNewDog, setIsSavingNewDog] = useState<boolean>(false);
@@ -1743,6 +1745,21 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
               </button>
             )}
 
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsNewDogFormOpen(true);
+                  handleTabChange('search');
+                }}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black text-white bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/60 active:scale-95 transition-all shadow cursor-pointer"
+                title="Subir fotografía o registrar un ejemplar directamente en Supabase"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">+ Ejemplar / Foto</span>
+              </button>
+            )}
+
             {isAuthenticated && isMasterUser && onOpenExcelImporter && (
               <button
                 type="button"
@@ -2313,6 +2330,19 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       <span>{isLoadingSupabase ? 'Sincronizando...' : `Sincronizar Supabase (${dogs.length})`}</span>
                     </button>
 
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsNewDogFormOpen(true);
+                        setActiveTab('search');
+                      }}
+                      className="flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/70 text-white font-black text-xs sm:text-sm active:scale-95 transition-all shadow cursor-pointer"
+                      title="Subir información y fotografía oficial de un ejemplar"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>+ Subir Ejemplar con Foto</span>
+                    </button>
+
                     {onOpenExcelImporter && (
                       <button
                         type="button"
@@ -2438,6 +2468,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       <thead className="bg-[#121212] text-neutral-400 font-mono uppercase tracking-wider sticky top-0 border-b border-neutral-800">
                         <tr>
                           <th className="py-2.5 px-3">#</th>
+                          <th className="py-2.5 px-3">Foto del Ejemplar</th>
                           <th className="py-2.5 px-3">Tabla / País</th>
                           <th className="py-2.5 px-3">N° Folio INBR</th>
                           <th className="py-2.5 px-3">Microchip</th>
@@ -2448,9 +2479,55 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-neutral-800/60">
-                        {allPedigreeDogs.slice(0, 50).map((dog, idx) => (
-                          <tr key={dog.storageKey || dog.regNumber || idx} className="hover:bg-[#16130B] transition-colors">
+                        {allPedigreeDogs.slice(0, 50).map((dog, idx) => {
+                          const rowKey = dog.storageKey || dog.regNumber || `${dog.name}_${idx}`;
+                          const hasPhoto = hasRealSpecimenPhoto(dog.imageUrl);
+                          return (
+                          <tr key={rowKey} className="hover:bg-[#16130B] transition-colors">
                             <td className="py-2.5 px-3 text-neutral-500 font-mono">{idx + 1}</td>
+                            <td className="py-2 px-3">
+                              <div className="flex items-center gap-2">
+                                <img
+                                  src={dog.imageUrl}
+                                  alt={dog.name}
+                                  className={`w-9 h-9 rounded-lg object-cover border shrink-0 ${
+                                    hasPhoto ? 'border-emerald-400 ring-1 ring-emerald-400/50' : 'border-neutral-700'
+                                  }`}
+                                />
+                                <label
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1F180D] border border-[#D4AF37]/70 hover:bg-[#2E2312] text-[#FFE885] text-[10px] font-bold cursor-pointer whitespace-nowrap"
+                                  title="Subir o cambiar foto oficial de este ejemplar"
+                                >
+                                  {uploadingDbRowKey === rowKey ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Camera className="w-3 h-3 text-[#D4AF37]" />
+                                  )}
+                                  <span>{uploadingDbRowKey === rowKey ? 'Subiendo...' : hasPhoto ? 'Cambiar' : 'Subir Foto'}</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    disabled={uploadingDbRowKey !== null}
+                                    onChange={async (e) => {
+                                      const f = e.target.files?.[0];
+                                      if (!f) return;
+                                      setUploadingDbRowKey(rowKey);
+                                      try {
+                                        const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                                        if (!url) return;
+                                        const targetKey = dog.storageKey || dog.regNumber;
+                                        if (targetKey) {
+                                          await updateDogRecord(targetKey, { imageUrl: url });
+                                        }
+                                      } finally {
+                                        setUploadingDbRowKey(null);
+                                      }
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                              </div>
+                            </td>
                             <td className="py-2.5 px-3 font-mono text-[10px]">
                               <span className="block font-bold text-[#FFE885] truncate max-w-[140px]">
                                 {dog.sourceTable || 'Registro Oficial'}
@@ -2478,7 +2555,8 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               </span>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -2510,11 +2588,11 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {isMasterUser && (
+                    {isAuthenticated && (
                       <button
                         type="button"
                         onClick={() => setIsNewDogFormOpen((prev) => !prev)}
-                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-900/80 border border-emerald-500 text-emerald-200 hover:bg-emerald-800 font-black text-xs transition-all shadow cursor-pointer"
+                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/70 text-white font-black text-xs transition-all shadow cursor-pointer"
                         title="Subir manualmente la información y fotografía de un ejemplar a Supabase"
                       >
                         <Plus className="w-3.5 h-3.5" />
@@ -2539,7 +2617,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                 </div>
 
                 {/* FORMULARIO: SUBIR / REGISTRAR NUEVO EJEMPLAR CON FOTO DIRECTO A SUPABASE */}
-                {isMasterUser && isNewDogFormOpen && (
+                {isAuthenticated && isNewDogFormOpen && (
                   <form
                     onSubmit={async (e) => {
                       e.preventDefault();
@@ -3057,7 +3135,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 </span>
                               </div>
                             </div>
-                            {isMasterUser && (
+                            {isAuthenticated && (
                               <label className="w-full flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F180D] border border-[#D4AF37]/80 hover:bg-[#2C2213] text-[#FFE885] font-bold text-xs cursor-pointer transition-all shadow">
                                 {isUploadingQuickPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5 text-[#D4AF37]" />}
                                 <span>
@@ -3798,6 +3876,47 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     >
                       Cargar SASHA
                     </button>
+
+                    <label
+                      className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 border border-emerald-400/70 text-white font-black text-xs cursor-pointer shadow"
+                      title="Subir o cambiar fotografía oficial de este ejemplar"
+                    >
+                      {isUploadingGenPhoto ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5" />
+                      )}
+                      <span>{isUploadingGenPhoto ? 'Subiendo Foto...' : 'Subir / Cambiar Foto'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        disabled={isUploadingGenPhoto}
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          if (!f || !selectedDog) return;
+                          setIsUploadingGenPhoto(true);
+                          try {
+                            const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                            if (!url) {
+                              setGeneratorStatusText('No se pudo subir la foto al servidor.');
+                              return;
+                            }
+                            const targetKey = selectedDog.storageKey || selectedDog.regNumber;
+                            const res = await updateDogRecord(targetKey, { imageUrl: url });
+                            setSelectedDog((prev) => (prev ? { ...prev, imageUrl: url } : prev));
+                            setGeneratorStatusText(
+                              res.success
+                                ? `✓ Foto de ${selectedDog.name} actualizada en Certificado, Genograma, Credencial y Verificación.`
+                                : `✓ Foto cargada en vista previa (${res.error || 'revisa conexión'}).`
+                            );
+                            setTimeout(() => setGeneratorStatusText(''), 4000);
+                          } finally {
+                            setIsUploadingGenPhoto(false);
+                          }
+                        }}
+                        className="hidden"
+                      />
+                    </label>
                   </div>
                 </div>
 
