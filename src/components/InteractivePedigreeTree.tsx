@@ -3,6 +3,7 @@ import { DogRecord } from '../data/registryData';
 import { useRegistry } from '../context/RegistryContext';
 import { buildEightGenPedigree, EightGenPedigree, findDirectDescendants, getRecordKey } from '../utils/pedigreeResolver';
 import { resolveDogLevel, TIER_THEMES } from '../utils/documentThemes';
+import { hasRealSpecimenPhoto } from '../utils/breedImages';
 import {
   Dna,
   Search,
@@ -82,6 +83,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [zoomedPhotoUrl, setZoomedPhotoUrl] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -610,7 +612,13 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
             <img
               src={node.imageUrl}
               alt={node.name}
-              className="w-8 h-8 rounded-lg object-cover border border-[#D4AF37]/50 shrink-0 shadow"
+              className={`${
+                hasRealSpecimenPhoto(node.imageUrl) && node.generation <= 1
+                  ? 'w-10 h-10 border-2 border-[#D4AF37] ring-1 ring-[#D4AF37]/40'
+                  : hasRealSpecimenPhoto(node.imageUrl)
+                    ? 'w-8 h-8 border-2 border-[#D4AF37]'
+                    : 'w-8 h-8 border border-[#D4AF37]/45'
+              } rounded-lg object-cover shrink-0 shadow`}
             />
           ) : (
             <div
@@ -1099,16 +1107,32 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
 
             <div className="py-4 space-y-3">
               {selectedNode.imageUrl && (
-                <div className="w-full aspect-video rounded-xl overflow-hidden border border-[#D4AF37]/50 shadow relative">
+                <button
+                  type="button"
+                  onClick={() => setZoomedPhotoUrl(selectedNode.imageUrl!)}
+                  className="group w-full aspect-video rounded-xl overflow-hidden border border-[#D4AF37]/50 shadow relative block cursor-pointer"
+                  title="Ampliar fotografía"
+                >
                   <img
                     src={selectedNode.imageUrl}
                     alt={selectedNode.name}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                   />
-                  <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/70 text-[10px] text-[#FFE885] font-mono border border-[#D4AF37]/40">
-                    FOTO EN BASE DE DATOS
+                  <div
+                    className={`absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-mono border ${
+                      hasRealSpecimenPhoto(selectedNode.imageUrl)
+                        ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/60 font-bold'
+                        : 'bg-black/75 text-[#FFE885] border-[#D4AF37]/40'
+                    }`}
+                  >
+                    {hasRealSpecimenPhoto(selectedNode.imageUrl)
+                      ? 'FOTO OFICIAL DEL EJEMPLAR'
+                      : 'IMAGEN ILUSTRATIVA DE RAZA'}
                   </div>
-                </div>
+                  <div className="absolute bottom-2 right-2 p-1 rounded bg-black/75 border border-[#D4AF37]/40 text-[#FFE885]">
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </div>
+                </button>
               )}
 
               <div className="space-y-2 text-xs">
@@ -1284,6 +1308,40 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
           </span>
         </div>
       </div>
+
+      {/* Modal de foto ampliada dentro del árbol */}
+      {zoomedPhotoUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setZoomedPhotoUrl(null)}
+        >
+          <div
+            className="relative max-w-2xl w-full rounded-2xl bg-[#12100B] border-2 border-[#D4AF37] p-3 shadow-2xl space-y-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-2 py-1">
+              <span className="text-xs font-black text-[#FFE885] uppercase">
+                {selectedNode?.name || activeDog.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoomedPhotoUrl(null)}
+                className="p-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white cursor-pointer"
+                title="Cerrar vista ampliada"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="rounded-xl overflow-hidden bg-black border border-neutral-800 max-h-[75vh] flex items-center justify-center">
+              <img
+                src={zoomedPhotoUrl}
+                alt={selectedNode?.name || activeDog.name}
+                className="max-h-[75vh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

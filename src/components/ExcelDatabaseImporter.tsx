@@ -43,6 +43,7 @@ interface DetectedColumnsSummary {
   variety?: string;
   points?: string;
   titles?: string;
+  photo?: string;
 }
 
 type ColumnMapField = keyof DetectedColumnsSummary;
@@ -399,8 +400,9 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     );
     const breederCol = resolveOverride('breeder', matchHeader(['criador', 'breeder', 'criadero', 'kennel'], ['padre', 'madre', 'sire', 'dam']));
     const countryCol = resolveOverride('country', matchHeader(['pais', 'country', 'nacion', 'origen']));
-    const pointsCol = resolveOverride('points', matchHeader(['puntos', 'points', 'pts']));
+    const pointsCol = resolveOverride('points', matchHeader(['points', 'puntos', 'pts']));
     const titlesCol = resolveOverride('titles', matchHeader(['titulos', 'titles', 'campeonato']));
+    const photoCol = resolveOverride('photo', matchHeader(['foto', 'fotos', 'imagen', 'image', 'imageurl', 'photo', 'photourl', 'urlfoto', 'fotourl']));
     const gpPaternalSireCol = matchHeader(['abuelopaterno', 'abuelop', 'siresire', 'padrepadre']);
     const gpPaternalDamCol = matchHeader(['abuelapaterna', 'abuelap', 'siredam', 'madrepadre']);
     const gpMaternalSireCol = matchHeader(['abuelomaterno', 'abuelom', 'damsire', 'padremadre']);
@@ -542,6 +544,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       variety: varietyCol,
       points: pointsCol,
       titles: titlesCol,
+      photo: photoCol,
     };
 
     const mappedHeadersSet = new Set(
@@ -656,6 +659,12 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
             : buildGenogramStorageKey(name, sire, dam, breed, color, country))
         : reg;
 
+      const rawPhotoCell = photoCol ? cellToCleanText(row[photoCol]) : '';
+      const resolvedRowPhoto =
+        rawPhotoCell && (/^https?:\/\//i.test(rawPhotoCell) || rawPhotoCell.startsWith('/'))
+          ? rawPhotoCell
+          : getBreedImageByIdOrName(breed, reg || name);
+
       rows.push({
         regNumber: reg,
         storageKey,
@@ -678,7 +687,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
         damReg,
         points,
         titles,
-        imageUrl: getBreedImageByIdOrName(breed, reg || name),
+        imageUrl: resolvedRowPhoto,
         status: 'ACTIVE_VALIDATED',
         extraFields: Object.keys(extraFields).length > 0 ? extraFields : undefined,
         genogram: hasAnyGp
@@ -1426,6 +1435,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                             ['variety', 'Variedad'],
                             ['country', 'País'],
                             ['points', 'Puntos'],
+                            ['photo', 'Foto / Imagen (URL)'],
                           ] as Array<[ColumnMapField, string]>
                         ).map(([fieldKey, label]) => (
                           <div key={fieldKey}>

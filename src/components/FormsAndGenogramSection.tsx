@@ -10,10 +10,14 @@ import {
 } from './HomologationPedigreeBuilder';
 import { 
   generateIndividualFormPdf, 
-  generateLitterFormPdf, 
+  buildLitterFormPdfWithPhotos,
   downloadBlankIndividualPdf, 
   downloadBlankLitterPdf
 } from '../utils/officialFormPdfGenerator';
+import {
+  LitterPermanenteBatchModal,
+  LitterContextForPermanente,
+} from './LitterPermanenteBatchModal';
 import confetti from 'canvas-confetti';
 import { 
   FileSpreadsheet, 
@@ -43,7 +47,9 @@ import {
   UserCheck,
   Video,
   Image as ImageIcon,
-  ShieldAlert
+  ShieldAlert,
+  Sparkles,
+  FileCheck2
 } from 'lucide-react';
 
 export type OnlineTramiteTab = 'f1' | 'permanent' | 'homologation' | 'litter' | 'owner_change';
@@ -156,6 +162,76 @@ const DepositPhotoUploader: React.FC<{
   );
 };
 
+const DogPhotoUploaderBox: React.FC<{
+  title: string;
+  subtitle?: string;
+  file: File | null;
+  onChange: (file: File | null) => void;
+}> = ({ title, subtitle, file, onChange }) => {
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!file) {
+      setPreviewUrl(null);
+      return;
+    }
+    if (file.type.startsWith('image/')) {
+      const objUrl = URL.createObjectURL(file);
+      setPreviewUrl(objUrl);
+      return () => URL.revokeObjectURL(objUrl);
+    }
+    setPreviewUrl(null);
+  }, [file]);
+
+  return (
+    <div className="p-4 rounded-2xl bg-[#0A0907] border border-[#D4AF37]/45 space-y-2.5">
+      <div className="flex items-center gap-2 text-xs font-bold text-[#FFE885] uppercase">
+        <Camera className="w-4 h-4 text-[#D4AF37] shrink-0" />
+        <span>{title}</span>
+      </div>
+      {subtitle && <p className="text-[11px] text-neutral-400 leading-relaxed">{subtitle}</p>}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gold-gradient text-black font-black text-xs cursor-pointer hover:brightness-110 transition-all shrink-0 shadow">
+          <Camera className="w-4 h-4" />
+          <span>{file ? 'Cambiar Foto del Ejemplar' : 'Subir Foto del Ejemplar'}</span>
+          <input
+            type="file"
+            accept="image/*"
+            onChange={(e) => {
+              const f = e.target.files?.[0] || null;
+              onChange(f);
+            }}
+            className="hidden"
+          />
+        </label>
+        {previewUrl && (
+          <img
+            src={previewUrl}
+            alt="Vista previa ejemplar"
+            className="w-16 h-16 rounded-xl object-cover border-2 border-[#D4AF37] shadow shrink-0"
+          />
+        )}
+        {file ? (
+          <div className="flex items-center gap-2 text-[11px] text-emerald-400 font-mono min-w-0">
+            <span className="truncate">Lista: {file.name}</span>
+            <button
+              type="button"
+              onClick={() => onChange(null)}
+              className="text-rose-400 hover:text-rose-300 underline font-sans font-bold shrink-0 cursor-pointer"
+            >
+              Quitar
+            </button>
+          </div>
+        ) : (
+          <span className="text-[11px] text-neutral-500">
+            Se mostrará al verificar el folio/chip y en el Genograma Oficial.
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const PaymentAndEmailNotice: React.FC<{ procedureLabel: string }> = ({ procedureLabel }) => (
   <div className="p-4 rounded-xl bg-[#0D0B07] border border-[#D4AF37]/50 space-y-2.5 text-xs">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -256,9 +332,10 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
   const [f1Submitted, setF1Submitted] = useState(false);
 
   // ==========================================
-  // 2. PERMANENTE DATA (INFO DE ARRIBA + N° REGISTRO INBR DE PAPÁ Y MAMÁ)
+  // 2. PERMANENTE DATA (VENDEDOR + NUEVO REGISTRANTE + EJEMPLAR + N° INBR DE PADRES)
   // ==========================================
   const [permanentData, setPermanentData] = useState({
+    sellerName: '',
     dogName: '',
     breed: 'American Bully',
     gender: 'Macho',
@@ -275,10 +352,13 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
     postalCode: '',
     cityState: '',
     country: defaultCountry,
-    sireReg: '', // Solo folio INBR del padre
-    damReg: '',  // Solo folio INBR de la madre
-    previousReg: '',
+    sireName: '',
+    sireReg: '', // Folio INBR del padre
+    damName: '',
+    damReg: '',  // Folio INBR de la madre
+    previousReg: '', // Folio de Aplicación Permanente de Camada o F1
   });
+  const [permanentDogPhoto, setPermanentDogPhoto] = useState<File | null>(null);
   const [permanentReceiptFile, setPermanentReceiptFile] = useState<File | null>(null);
   const [permanentSubmitted, setPermanentSubmitted] = useState(false);
 
@@ -307,12 +387,13 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
   });
   const [homoPedigreePhoto, setHomoPedigreePhoto] = useState<File | null>(null);
   const [homoPedigreePhotoPreview, setHomoPedigreePhotoPreview] = useState<string | null>(null);
+  const [homoDogPhoto, setHomoDogPhoto] = useState<File | null>(null);
   const [homoPedigree, setHomoPedigree] = useState<HomologationPedigreeData>(INITIAL_HOMOLOGATION_PEDIGREE);
   const [homoReceiptFile, setHomoReceiptFile] = useState<File | null>(null);
   const [homoSubmitted, setHomoSubmitted] = useState(false);
 
   // ==========================================
-  // 4. CAMADA DATA (INFORMACIÓN DE CAMADA, PADRE, MADRE, PROPIETARIO Y HASTA 12 CACHORROS)
+  // 4. CAMADA DATA (INFORMACIÓN DE CAMADA, PADRE, MADRE, PROPIETARIO Y HASTA 12 CACHORROS CON FOTO ANTI-FRAUDE)
   // ==========================================
   const [litterData, setLitterData] = useState({
     breed: 'American Bully',
@@ -324,7 +405,9 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
     fatherInbr: '',
     fatherName: '',
     fatherOwner: '',
+    fatherOwnerSignature: '',
     fatherCoOwner: '',
+    fatherCoOwnerSignature: '',
     fatherAddress: '',
     fatherCity: '',
     fatherState: '',
@@ -335,7 +418,9 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
     motherInbr: '',
     motherName: '',
     motherOwner: '',
+    motherOwnerSignature: '',
     motherCoOwner: '',
+    motherCoOwnerSignature: '',
     motherAddress: '',
     motherCity: '',
     motherState: '',
@@ -344,6 +429,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
     motherEmail: '',
     // Propietario de la camada
     litterOwnerName: '',
+    litterOwnerSignature: '',
     litterOwnerAddress: '',
     litterOwnerCity: '',
     litterOwnerState: '',
@@ -354,18 +440,43 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
     legalTermsAccepted: false,
   });
 
-  const [puppiesList, setPuppiesList] = useState<Array<{ id: string; gender: 'Macho' | 'Hembra'; color: string }>>([
-    { id: 'pup-1', gender: 'Macho', color: '' },
-    { id: 'pup-2', gender: 'Macho', color: '' },
-    { id: 'pup-3', gender: 'Macho', color: '' },
-    { id: 'pup-4', gender: 'Hembra', color: '' },
-    { id: 'pup-5', gender: 'Hembra', color: '' },
-    { id: 'pup-6', gender: 'Hembra', color: '' },
+  type LitterPuppyFormItem = {
+    id: string;
+    name: string;
+    gender: 'Macho' | 'Hembra';
+    color: string;
+    microchip: string;
+    photoFile: File | null;
+    photoPreviewUrl: string | null;
+    uploadedPhotoUrl?: string;
+    puppyRegNumber?: string;
+  };
+
+  const createBlankPuppy = (index: number, gender: 'Macho' | 'Hembra' = 'Macho'): LitterPuppyFormItem => ({
+    id: `pup-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+    name: '',
+    gender,
+    color: '',
+    microchip: '',
+    photoFile: null,
+    photoPreviewUrl: null,
+  });
+
+  const [puppiesList, setPuppiesList] = useState<LitterPuppyFormItem[]>([
+    { id: 'pup-1', name: '', gender: 'Macho', color: '', microchip: '', photoFile: null, photoPreviewUrl: null },
+    { id: 'pup-2', name: '', gender: 'Macho', color: '', microchip: '', photoFile: null, photoPreviewUrl: null },
+    { id: 'pup-3', name: '', gender: 'Macho', color: '', microchip: '', photoFile: null, photoPreviewUrl: null },
+    { id: 'pup-4', name: '', gender: 'Hembra', color: '', microchip: '', photoFile: null, photoPreviewUrl: null },
+    { id: 'pup-5', name: '', gender: 'Hembra', color: '', microchip: '', photoFile: null, photoPreviewUrl: null },
+    { id: 'pup-6', name: '', gender: 'Hembra', color: '', microchip: '', photoFile: null, photoPreviewUrl: null },
   ]);
 
   const [litterReceiptFile, setLitterReceiptFile] = useState<File | null>(null);
   const [camadaVideoResult, setCamadaVideoResult] = useState<{ trackingId: string; url: string } | null>(null);
   const [litterSubmitted, setLitterSubmitted] = useState(false);
+  const [isGeneratingLitterPdf, setIsGeneratingLitterPdf] = useState(false);
+  const [permBatchContext, setPermBatchContext] = useState<LitterContextForPermanente | null>(null);
+  const [isPermBatchModalOpen, setIsPermBatchModalOpen] = useState(false);
 
   // ==========================================
   // 4B. CAMBIO DE PROPIETARIO DATA
@@ -405,16 +516,64 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
       return;
     }
     const nextIdx = puppiesList.length + 1;
-    setPuppiesList([
-      ...puppiesList,
-      { id: `pup-${Date.now()}-${nextIdx}`, gender: 'Macho', color: '' }
-    ]);
+    setPuppiesList((prev) => [...prev, createBlankPuppy(nextIdx, 'Macho')]);
   };
 
   // Helper to remove a puppy
   const handleRemovePuppy = (index: number) => {
     if (puppiesList.length <= 1) return;
-    setPuppiesList(puppiesList.filter((_, i) => i !== index));
+    setPuppiesList((prev) => {
+      const target = prev[index];
+      if (target?.photoPreviewUrl && target.photoPreviewUrl.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(target.photoPreviewUrl);
+        } catch {}
+      }
+      return prev.filter((_, i) => i !== index);
+    });
+  };
+
+  // Sync puppy cards to Total Machos + Total Hembras (capped at 12)
+  const handleSyncPuppiesToCounts = () => {
+    const males = Math.max(0, Number(litterData.totalMales) || 0);
+    const females = Math.max(0, Number(litterData.totalFemales) || 0);
+    const totalRequested = Math.min(12, Math.max(1, males + females));
+    const existingMales = puppiesList.filter((p) => p.gender === 'Macho');
+    const existingFemales = puppiesList.filter((p) => p.gender === 'Hembra');
+
+    const targetMalesCount = Math.min(males, totalRequested);
+    const targetFemalesCount = Math.min(females, totalRequested - targetMalesCount);
+
+    const nextList: LitterPuppyFormItem[] = [];
+    for (let i = 0; i < targetMalesCount; i++) {
+      nextList.push(existingMales[i] || createBlankPuppy(i + 1, 'Macho'));
+    }
+    for (let i = 0; i < targetFemalesCount; i++) {
+      nextList.push(existingFemales[i] || createBlankPuppy(targetMalesCount + i + 1, 'Hembra'));
+    }
+    if (nextList.length === 0) {
+      nextList.push(createBlankPuppy(1, 'Macho'));
+    }
+    setPuppiesList(nextList);
+  };
+
+  const handlePuppyPhotoChange = (index: number, file: File | null) => {
+    setPuppiesList((prev) =>
+      prev.map((item, idx) => {
+        if (idx !== index) return item;
+        if (item.photoPreviewUrl && item.photoPreviewUrl.startsWith('blob:')) {
+          try {
+            URL.revokeObjectURL(item.photoPreviewUrl);
+          } catch {}
+        }
+        return {
+          ...item,
+          photoFile: file,
+          photoPreviewUrl: file ? URL.createObjectURL(file) : null,
+          uploadedPhotoUrl: file ? undefined : item.uploadedPhotoUrl,
+        };
+      })
+    );
   };
 
   // ==========================================
@@ -501,6 +660,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
         regNumber: permanentData.previousReg || permanentData.microchip || '',
         formPayload: enrichedPayload,
         files: {
+          fotoEjemplar: permanentDogPhoto,
           comprobantePago: permanentReceiptFile,
         },
       });
@@ -566,6 +726,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
         regNumber: homoData.originalReg || homoData.microchip || '',
         formPayload: enrichedPayload,
         files: {
+          fotoEjemplar: homoDogPhoto,
           certificadoPrevio: homoPedigreePhoto,
           comprobantePago: homoReceiptFile,
         },
@@ -603,11 +764,53 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
     }
   };
 
+  const buildCurrentPermanenteBatchContext = (trackingFolio?: string): LitterContextForPermanente => {
+    const cleanFolio = (trackingFolio || submittedFolios.litter || 'CAM2026').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    return {
+      trackingFolio: trackingFolio || submittedFolios.litter || '',
+      breed: litterData.breed,
+      birthDate: litterData.birthDate,
+      fatherName: litterData.fatherName,
+      fatherInbr: litterData.fatherInbr,
+      motherName: litterData.motherName,
+      motherInbr: litterData.motherInbr,
+      litterOwnerName: litterData.litterOwnerName || litterData.motherOwner || litterData.fatherOwner,
+      litterOwnerSignature: litterData.litterOwnerSignature,
+      litterOwnerCity: litterData.litterOwnerCity,
+      litterOwnerCountry: litterData.litterOwnerCountry,
+      puppies: puppiesList.map((p, idx) => ({
+        name: p.name || `Cachorro ${idx + 1} (${p.gender})`,
+        gender: p.gender,
+        color: p.color,
+        microchip: p.microchip,
+        puppyRegNumber: p.puppyRegNumber || `${cleanFolio}-${String(idx + 1).padStart(2, '0')}`,
+        photoUrl: p.uploadedPhotoUrl || p.photoPreviewUrl || undefined,
+      })),
+    };
+  };
+
+  const handleOpenPermanenteBatchModal = () => {
+    setPermBatchContext(buildCurrentPermanenteBatchContext());
+    setIsPermBatchModalOpen(true);
+  };
+
   const handleLitterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
     if (!litterData.legalTermsAccepted) {
       setSubmitError('Debes aceptar la declaración de veracidad y propiedad de la camada.');
+      return;
+    }
+    const missingColorIdx = puppiesList.findIndex((p) => !p.color.trim());
+    if (missingColorIdx !== -1) {
+      setSubmitError(`Por favor captura el color / marcas del Cachorro #${missingColorIdx + 1}.`);
+      return;
+    }
+    const missingPhotoIdx = puppiesList.findIndex((p) => !p.photoFile && !p.uploadedPhotoUrl);
+    if (missingPhotoIdx !== -1) {
+      setSubmitError(
+        `Control Anti-Fraude obligatorio: por favor sube la fotografía individual del Cachorro #${missingPhotoIdx + 1} antes de enviar.`
+      );
       return;
     }
     if (!litterReceiptFile) {
@@ -619,9 +822,30 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
       const extraAtt: Record<string, string> = {};
       if (camadaVideoResult?.url) extraAtt.videoCamadaEnVivo = camadaVideoResult.url;
       if (repLitterVideoUrl.trim()) extraAtt.videoCamadaUrl = repLitterVideoUrl.trim();
+
+      const filesMap: Record<string, File | null | undefined> = {
+        comprobantePago: litterReceiptFile,
+      };
+      puppiesList.forEach((pup, idx) => {
+        if (pup.photoFile) {
+          filesMap[`puppyPhoto_${idx}`] = pup.photoFile;
+        }
+      });
+
+      const serialBase = `CAM${Date.now().toString().slice(-4)}`;
+      const cleanPuppies = puppiesList.map((pup, idx) => ({
+        id: pup.id,
+        name: pup.name.trim(),
+        gender: pup.gender,
+        color: pup.color.trim(),
+        microchip: pup.microchip.trim(),
+        puppyRegNumber: pup.puppyRegNumber || `${serialBase}-${String(idx + 1).padStart(2, '0')}`,
+        photoUrl: pup.uploadedPhotoUrl || '',
+      }));
+
       const enrichedPayload = {
         ...litterData,
-        puppies: puppiesList,
+        puppies: cleanPuppies,
         videoTrackingId: camadaVideoResult?.trackingId || '',
         ...(representative
           ? { tramitadoPorRepresentante: representative.name, delegacionPais: representative.country || defaultCountry }
@@ -635,15 +859,26 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
         dogName: `Camada ${litterData.breed} (${litterData.fatherName || litterData.fatherInbr} x ${litterData.motherName || litterData.motherInbr})`,
         regNumber: `${litterData.fatherInbr || 'PADRE'} / ${litterData.motherInbr || 'MADRE'}`,
         formPayload: enrichedPayload,
-        files: {
-          comprobantePago: litterReceiptFile,
-        },
+        files: filesMap,
         extraAttachments: Object.keys(extraAtt).length > 0 ? extraAtt : undefined,
       });
       if (!res.success) {
         setSubmitError(res.error || 'No se pudo enviar el registro de camada.');
         return;
       }
+
+      const returnedPuppies = Array.isArray(res.item?.formPayload?.puppies)
+        ? res.item!.formPayload.puppies
+        : cleanPuppies;
+      const issuedPrefix = (res.trackingFolio || serialBase).replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      setPuppiesList((prev) =>
+        prev.map((p, idx) => ({
+          ...p,
+          uploadedPhotoUrl: returnedPuppies[idx]?.photoUrl || p.uploadedPhotoUrl,
+          puppyRegNumber: `${issuedPrefix}-${String(idx + 1).padStart(2, '0')}`,
+        }))
+      );
+
       if (res.trackingFolio) {
         setSubmittedFolios((prev) => ({ ...prev, litter: res.trackingFolio! }));
       }
@@ -658,7 +893,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
         dogName: `Camada ${litterData.breed}`,
         regNumber: `${litterData.fatherInbr} / ${litterData.motherInbr}`,
         breed: litterData.breed,
-        details: `Camada ${litterData.breed} (${litterData.totalMales}M / ${litterData.totalFemales}H). Padre: ${litterData.fatherInbr}, Madre: ${litterData.motherInbr}. Titular: ${litterData.litterOwnerName}.`,
+        details: `Camada ${litterData.breed} (${puppiesList.length} cachorros con foto anti-fraude: ${litterData.totalMales}M / ${litterData.totalFemales}H). Padre: ${litterData.fatherInbr}, Madre: ${litterData.motherInbr}. Titular: ${litterData.litterOwnerName}.`,
       });
       try {
         confetti({
@@ -796,7 +1031,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
       dob: permanentData.dob,
       color: permanentData.color,
       microchip: permanentData.microchip,
-      breeder: permanentData.breeder,
+      breeder: permanentData.breeder || permanentData.sellerName,
       owner: permanentData.owner,
       phone: permanentData.phone,
       email: permanentData.email,
@@ -806,10 +1041,38 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
       postalCode: permanentData.postalCode,
       cityState: permanentData.cityState,
       country: permanentData.country,
-      sire: permanentData.sireReg ? `INBR: ${permanentData.sireReg}` : '',
-      dam: permanentData.damReg ? `INBR: ${permanentData.damReg}` : '',
+      sire: [permanentData.sireName, permanentData.sireReg ? `INBR: ${permanentData.sireReg}` : ''].filter(Boolean).join(' • '),
+      sireReg: permanentData.sireReg,
+      dam: [permanentData.damName, permanentData.damReg ? `INBR: ${permanentData.damReg}` : ''].filter(Boolean).join(' • '),
+      damReg: permanentData.damReg,
     }, false);
     pdf.save(`INBR_Formato_Permanente_${permanentData.dogName || 'Ejemplar'}.pdf`);
+  };
+
+  const handleOpenSinglePermanenteSheetPreview = () => {
+    const cleanFolio = permanentData.previousReg.trim() || `PERM-${Date.now().toString().slice(-4)}`;
+    setPermBatchContext({
+      trackingFolio: cleanFolio,
+      breed: permanentData.breed || 'American Bully',
+      birthDate: permanentData.dob || '',
+      fatherName: permanentData.sireName || 'PADRE REGISTRADO INBR',
+      fatherInbr: permanentData.sireReg || '',
+      motherName: permanentData.damName || 'MADRE REGISTRADA INBR',
+      motherInbr: permanentData.damReg || '',
+      litterOwnerName: permanentData.sellerName || permanentData.breeder || permanentData.owner || 'VENDEDOR',
+      litterOwnerCity: permanentData.cityState,
+      litterOwnerCountry: permanentData.country,
+      puppies: [
+        {
+          name: permanentData.dogName || 'EJEMPLAR',
+          gender: (permanentData.gender === 'Hembra' ? 'Hembra' : 'Macho'),
+          color: permanentData.color || '',
+          microchip: permanentData.microchip || '',
+          puppyRegNumber: cleanFolio,
+        },
+      ],
+    });
+    setIsPermBatchModalOpen(true);
   };
 
   const handleDownloadFilledHomoPdf = () => {
@@ -847,43 +1110,64 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
     pdf.save(`INBR_Formato_Homologacion_${homoData.dogName || 'Ejemplar'}.pdf`);
   };
 
-  const handleDownloadFilledLitterPdf = () => {
-    const pdf = generateLitterFormPdf({
-      breed: litterData.breed,
-      birthDate: litterData.birthDate,
-      matingDate: litterData.matingDate,
-      totalMales: litterData.totalMales,
-      totalFemales: litterData.totalFemales,
-      fatherInbr: litterData.fatherInbr,
-      fatherName: litterData.fatherName,
-      fatherOwner: litterData.fatherOwner,
-      fatherCoOwner: litterData.fatherCoOwner,
-      fatherAddress: litterData.fatherAddress,
-      fatherCity: litterData.fatherCity,
-      fatherState: litterData.fatherState,
-      fatherZip: litterData.fatherZip,
-      fatherCountry: litterData.fatherCountry,
-      fatherEmail: litterData.fatherEmail,
-      motherInbr: litterData.motherInbr,
-      motherName: litterData.motherName,
-      motherOwner: litterData.motherOwner,
-      motherCoOwner: litterData.motherCoOwner,
-      motherAddress: litterData.motherAddress,
-      motherCity: litterData.motherCity,
-      motherState: litterData.motherState,
-      motherZip: litterData.motherZip,
-      motherCountry: litterData.motherCountry,
-      motherEmail: litterData.motherEmail,
-      litterOwnerName: litterData.litterOwnerName,
-      litterOwnerAddress: litterData.litterOwnerAddress,
-      litterOwnerCity: litterData.litterOwnerCity,
-      litterOwnerState: litterData.litterOwnerState,
-      litterOwnerZip: litterData.litterOwnerZip,
-      litterOwnerCountry: litterData.litterOwnerCountry,
-      litterOwnerEmail: litterData.litterOwnerEmail,
-      puppies: puppiesList.map(p => ({ gender: p.gender, color: p.color })),
-    }, false);
-    pdf.save(`INBR_Acta_Camada_${litterData.motherInbr || 'Oficial'}.pdf`);
+  const handleDownloadFilledLitterPdf = async () => {
+    setIsGeneratingLitterPdf(true);
+    try {
+      const pdf = await buildLitterFormPdfWithPhotos(
+        {
+          trackingFolio: submittedFolios.litter || undefined,
+          breed: litterData.breed,
+          birthDate: litterData.birthDate,
+          matingDate: litterData.matingDate,
+          totalMales: litterData.totalMales,
+          totalFemales: litterData.totalFemales,
+          fatherInbr: litterData.fatherInbr,
+          fatherName: litterData.fatherName,
+          fatherOwner: litterData.fatherOwner,
+          fatherOwnerSignature: litterData.fatherOwnerSignature,
+          fatherCoOwner: litterData.fatherCoOwner,
+          fatherCoOwnerSignature: litterData.fatherCoOwnerSignature,
+          fatherAddress: litterData.fatherAddress,
+          fatherCity: litterData.fatherCity,
+          fatherState: litterData.fatherState,
+          fatherZip: litterData.fatherZip,
+          fatherCountry: litterData.fatherCountry,
+          fatherEmail: litterData.fatherEmail,
+          motherInbr: litterData.motherInbr,
+          motherName: litterData.motherName,
+          motherOwner: litterData.motherOwner,
+          motherOwnerSignature: litterData.motherOwnerSignature,
+          motherCoOwner: litterData.motherCoOwner,
+          motherCoOwnerSignature: litterData.motherCoOwnerSignature,
+          motherAddress: litterData.motherAddress,
+          motherCity: litterData.motherCity,
+          motherState: litterData.motherState,
+          motherZip: litterData.motherZip,
+          motherCountry: litterData.motherCountry,
+          motherEmail: litterData.motherEmail,
+          litterOwnerName: litterData.litterOwnerName,
+          litterOwnerSignature: litterData.litterOwnerSignature,
+          litterOwnerAddress: litterData.litterOwnerAddress,
+          litterOwnerCity: litterData.litterOwnerCity,
+          litterOwnerState: litterData.litterOwnerState,
+          litterOwnerZip: litterData.litterOwnerZip,
+          litterOwnerCountry: litterData.litterOwnerCountry,
+          litterOwnerEmail: litterData.litterOwnerEmail,
+          puppies: puppiesList.map((p, idx) => ({
+            name: p.name,
+            gender: p.gender,
+            color: p.color,
+            microchip: p.microchip,
+            puppyRegNumber: p.puppyRegNumber || `#${idx + 1}`,
+            photoUrl: p.uploadedPhotoUrl,
+          })),
+        },
+        puppiesList.map((p) => p.photoFile || p.uploadedPhotoUrl || p.photoPreviewUrl)
+      );
+      pdf.save(`INBR_Acta_Camada_${litterData.motherInbr || 'Oficial'}.pdf`);
+    } finally {
+      setIsGeneratingLitterPdf(false);
+    }
   };
 
   return (
@@ -1596,21 +1880,34 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Propietario *</label>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Propietario / Nuevo Registrante *</label>
                       <input
                         type="text"
                         required
                         value={permanentData.owner}
                         onChange={(e) => setPermanentData({ ...permanentData, owner: e.target.value })}
-                        placeholder="Nombre del titular"
+                        placeholder="Nombre del nuevo titular"
                         className="w-full px-4 py-2.5 rounded-xl bg-[#080808] border border-neutral-700 text-xs sm:text-sm text-white focus:outline-none focus:border-[#D4AF37]"
                       />
                     </div>
                   </div>
 
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                      Vendedor / Propietario Original de la Camada (si viene de Aplicación de Camada)
+                    </label>
+                    <input
+                      type="text"
+                      value={permanentData.sellerName}
+                      onChange={(e) => setPermanentData({ ...permanentData, sellerName: e.target.value })}
+                      placeholder="Nombre del vendedor o criador que entregó la aplicación"
+                      className="w-full px-4 py-2.5 rounded-xl bg-[#080808] border border-neutral-700 text-xs sm:text-sm text-white focus:outline-none focus:border-[#D4AF37]"
+                    />
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Tel/cel. Propietario *</label>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Tel/cel. Nuevo Registrante *</label>
                       <input
                         type="tel"
                         required
@@ -1621,7 +1918,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">E-mail Propietario *</label>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">E-mail Nuevo Registrante *</label>
                       <input
                         type="email"
                         required
@@ -1634,22 +1931,34 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                   </div>
                 </div>
 
-                {/* 2. REGISTROS INBR DE LOS PADRES (SOLO LOS NÚMEROS DE REGISTRO) */}
+                {/* 2. REGISTROS INBR DE LOS PADRES (NOMBRE Y NÚMERO DE REGISTRO) */}
                 <div className="p-5 rounded-2xl bg-[#141008] border-2 border-[#D4AF37] space-y-3">
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
                     <span className="text-xs font-mono font-bold text-[#FFE885] uppercase tracking-wider">
-                      Números de Registro INBR de los Padres (Vinculación Automática de Árbol)
+                      Padres INBR &amp; Folio del Cachorro (Vinculación para Certificado Permanente)
                     </span>
                   </div>
                   <p className="text-xs text-neutral-300 leading-relaxed">
-                    Dado que ambos progenitores ya se encuentran certificados en el Libro de Orígenes de INBR, el pedigrí oficial de 4 generaciones se vincula de manera automática mediante sus dos folios:
+                    Si recibiste una <strong className="text-[#FFE885]">Aplicación para el Permanente</strong> emitida de una camada, captura aquí el folio del ejemplar y los datos de Padre y Madre junto con tu comprobante de pago para emitir el Permanente a tu nombre:
                   </p>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                     <div>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                        Nombre del Padre (Sire)
+                      </label>
+                      <input
+                        type="text"
+                        value={permanentData.sireName}
+                        onChange={(e) => setPermanentData({ ...permanentData, sireName: e.target.value })}
+                        placeholder="Nombre del semental"
+                        className="w-full px-4 py-2.5 rounded-xl bg-[#080808] border border-neutral-700 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                      />
+                    </div>
+                    <div>
                       <label className="block text-xs font-semibold text-[#FFE885] mb-1.5">
-                        N° de Registro INBR del Padre (Sire) *
+                        N° de Registro INBR del Padre *
                       </label>
                       <input
                         type="text"
@@ -1660,10 +1969,24 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                         className="w-full px-4 py-2.5 rounded-xl bg-[#080808] border border-[#D4AF37]/60 text-xs font-mono text-white focus:outline-none focus:border-[#FFE885]"
                       />
                     </div>
+                  </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                        Nombre de la Madre (Dam)
+                      </label>
+                      <input
+                        type="text"
+                        value={permanentData.damName}
+                        onChange={(e) => setPermanentData({ ...permanentData, damName: e.target.value })}
+                        placeholder="Nombre de la hembra"
+                        className="w-full px-4 py-2.5 rounded-xl bg-[#080808] border border-neutral-700 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                      />
+                    </div>
                     <div>
                       <label className="block text-xs font-semibold text-[#FFE885] mb-1.5">
-                        N° de Registro INBR de la Madre (Dam) *
+                        N° de Registro INBR de la Madre *
                       </label>
                       <input
                         type="text"
@@ -1678,17 +2001,25 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
 
                   <div>
                     <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
-                      Folio de Registro Temporal o F1 Previo (si ya cuenta con él)
+                      N° de Ejemplar / Folio de Aplicación de Camada o F1 Previo
                     </label>
                     <input
                       type="text"
                       value={permanentData.previousReg}
                       onChange={(e) => setPermanentData({ ...permanentData, previousReg: e.target.value })}
-                      placeholder="Opcional: ej. F1-2026-..."
+                      placeholder="ej: TRM849102-01 o F1-2026-..."
                       className="w-full px-4 py-2.5 rounded-xl bg-[#080808] border border-neutral-700 text-xs font-mono text-white focus:outline-none focus:border-[#D4AF37]"
                     />
                   </div>
                 </div>
+
+                {/* Fotografía Oficial del Ejemplar */}
+                <DogPhotoUploaderBox
+                  title="Fotografía Oficial del Ejemplar (para Verificación y Genograma)"
+                  subtitle="Sube la fotografía actual del ejemplar para que aparezca al consultar su folio o microchip y en su Genograma / Credencial PVC."
+                  file={permanentDogPhoto}
+                  onChange={setPermanentDogPhoto}
+                />
 
                 {/* 3. Dirección de Envío */}
                 <div className="p-4 rounded-2xl bg-[#0A0907] border border-neutral-800 space-y-3">
@@ -1776,14 +2107,23 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                 </div>
 
                 {/* Action Buttons */}
-                <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
                     type="button"
                     onClick={handleDownloadFilledPermanentPdf}
-                    className="w-full sm:w-auto flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1E190E] border-2 border-[#D4AF37] hover:bg-[#2A2214] transition-all cursor-pointer"
+                    className="w-full sm:w-auto flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1E190E] border-2 border-[#D4AF37] hover:bg-[#2A2214] transition-all cursor-pointer"
                   >
                     <Download className="w-4 h-4 text-[#D4AF37]" />
-                    <span>Descargar PDF con mis Datos</span>
+                    <span>PDF Formato Individual</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenSinglePermanenteSheetPreview}
+                    className="w-full sm:w-auto flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-xs font-bold text-[#FFE885] bg-[#16120B] border border-[#D4AF37]/70 hover:bg-[#241C0F] transition-all cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4 text-[#D4AF37]" />
+                    <span>Imprimir Aplicación para el Permanente</span>
                   </button>
 
                   <button
@@ -1792,7 +2132,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     className="w-full flex-1 flex items-center justify-center gap-2 py-3.5 px-6 rounded-xl font-black text-xs sm:text-sm text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all shadow-xl cursor-pointer disabled:opacity-60"
                   >
                     {submittingProcedure === 'permanent' ? <Loader2 className="w-4 h-4 animate-spin" /> : <BadgeCheck className="w-4 h-4" />}
-                    <span>{submittingProcedure === 'permanent' ? 'Enviando Permanente...' : 'Emitir Registro Permanente en Línea'}</span>
+                    <span>{submittingProcedure === 'permanent' ? 'Enviando Permanente...' : 'Enviar Pago y Emitir Permanente a mi Nombre'}</span>
                   </button>
                 </div>
               </form>
@@ -1839,6 +2179,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     onClick={() => {
                       setPermanentSubmitted(false);
                       setPermanentReceiptFile(null);
+                      setPermanentDogPhoto(null);
                     }}
                     className="px-4 py-2 rounded-xl text-xs font-semibold text-neutral-300 bg-neutral-800 hover:text-white cursor-pointer"
                   >
@@ -2091,6 +2432,14 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                   </div>
                 </div>
 
+                {/* Fotografía Oficial del Ejemplar */}
+                <DogPhotoUploaderBox
+                  title="Fotografía Oficial del Ejemplar (para Verificación y Genograma)"
+                  subtitle="Sube la foto del ejemplar que estás homologando para que se muestre cuando consulten su registro, certificado o árbol genograma."
+                  file={homoDogPhoto}
+                  onChange={setHomoDogPhoto}
+                />
+
                 {/* 3. Dirección de Envío */}
                 <div className="p-4 rounded-2xl bg-[#0A0907] border border-neutral-800 space-y-3">
                   <h4 className="text-xs font-mono text-[#FFE885] font-bold uppercase tracking-wider pb-1 border-b border-neutral-800">
@@ -2249,6 +2598,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     onClick={() => {
                       setHomoSubmitted(false);
                       setHomoReceiptFile(null);
+                      setHomoDogPhoto(null);
                       setHomoPedigreePhoto(null);
                       setHomoPedigreePhotoPreview(null);
                     }}
@@ -2406,14 +2756,38 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-neutral-300 mb-1">Nombre del Copropietario (si aplica)</label>
+                      <label className="block text-[11px] font-semibold text-neutral-300 mb-1">Firma Digital del Dueño del Padre *</label>
                       <input
                         type="text"
-                        value={litterData.fatherCoOwner}
-                        onChange={(e) => setLitterData({ ...litterData, fatherCoOwner: e.target.value })}
-                        placeholder="Opcional"
-                        className="w-full px-3 py-2 rounded-xl bg-[#14120D] border border-neutral-700 text-xs text-white"
+                        required
+                        value={litterData.fatherOwnerSignature}
+                        onChange={(e) => setLitterData({ ...litterData, fatherOwnerSignature: e.target.value })}
+                        placeholder="Nombre completo como firma"
+                        className="w-full px-3 py-2 rounded-xl bg-[#14120D] border border-neutral-700 text-xs italic text-[#FFE885]"
                       />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-neutral-300 mb-1">Copropietario (si aplica)</label>
+                        <input
+                          type="text"
+                          value={litterData.fatherCoOwner}
+                          onChange={(e) => setLitterData({ ...litterData, fatherCoOwner: e.target.value })}
+                          placeholder="Opcional"
+                          className="w-full px-3 py-2 rounded-xl bg-[#14120D] border border-neutral-700 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-neutral-300 mb-1">Firma Copropietario</label>
+                        <input
+                          type="text"
+                          value={litterData.fatherCoOwnerSignature}
+                          onChange={(e) => setLitterData({ ...litterData, fatherCoOwnerSignature: e.target.value })}
+                          placeholder="Opcional"
+                          className="w-full px-3 py-2 rounded-xl bg-[#14120D] border border-neutral-700 text-xs italic text-[#FFE885]"
+                        />
+                      </div>
                     </div>
 
                     <div>
@@ -2523,14 +2897,38 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-neutral-300 mb-1">Nombre del Copropietario (si aplica)</label>
+                      <label className="block text-[11px] font-semibold text-neutral-300 mb-1">Firma Digital del Dueño de la Madre *</label>
                       <input
                         type="text"
-                        value={litterData.motherCoOwner}
-                        onChange={(e) => setLitterData({ ...litterData, motherCoOwner: e.target.value })}
-                        placeholder="Opcional"
-                        className="w-full px-3 py-2 rounded-xl bg-[#14120D] border border-neutral-700 text-xs text-white"
+                        required
+                        value={litterData.motherOwnerSignature}
+                        onChange={(e) => setLitterData({ ...litterData, motherOwnerSignature: e.target.value })}
+                        placeholder="Nombre completo como firma"
+                        className="w-full px-3 py-2 rounded-xl bg-[#14120D] border border-neutral-700 text-xs italic text-[#FFE885]"
                       />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-neutral-300 mb-1">Copropietario (si aplica)</label>
+                        <input
+                          type="text"
+                          value={litterData.motherCoOwner}
+                          onChange={(e) => setLitterData({ ...litterData, motherCoOwner: e.target.value })}
+                          placeholder="Opcional"
+                          className="w-full px-3 py-2 rounded-xl bg-[#14120D] border border-neutral-700 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-neutral-300 mb-1">Firma Copropietario</label>
+                        <input
+                          type="text"
+                          value={litterData.motherCoOwnerSignature}
+                          onChange={(e) => setLitterData({ ...litterData, motherCoOwnerSignature: e.target.value })}
+                          placeholder="Opcional"
+                          className="w-full px-3 py-2 rounded-xl bg-[#14120D] border border-neutral-700 text-xs italic text-[#FFE885]"
+                        />
+                      </div>
                     </div>
 
                     <div>
@@ -2604,7 +3002,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     4. Información del Propietario de la Camada
                   </h4>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-neutral-300 mb-1">Nombre del Propietario Titular *</label>
                       <input
@@ -2614,6 +3012,17 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                         onChange={(e) => setLitterData({ ...litterData, litterOwnerName: e.target.value })}
                         placeholder="Nombre completo"
                         className="w-full px-3.5 py-2.5 rounded-xl bg-[#12110D] border border-neutral-700 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-neutral-300 mb-1">Firma del Propietario Titular *</label>
+                      <input
+                        type="text"
+                        required
+                        value={litterData.litterOwnerSignature}
+                        onChange={(e) => setLitterData({ ...litterData, litterOwnerSignature: e.target.value })}
+                        placeholder="Nombre completo como firma"
+                        className="w-full px-3.5 py-2.5 rounded-xl bg-[#12110D] border border-neutral-700 text-xs italic text-[#FFE885]"
                       />
                     </div>
                     <div>
@@ -2687,20 +3096,33 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                   </div>
                 </div>
 
-                {/* 4. INFORMACIÓN DE LOS CACHORROS (HASTA 12 CACHORROS) */}
+                {/* 4. INFORMACIÓN DE LOS CACHORROS (DEL 1 AL 12 CON FOTO ANTI-FRAUDE) */}
                 <div className="p-5 rounded-2xl bg-[#14120D] border-2 border-[#D4AF37] space-y-4">
                   <div className="flex flex-wrap items-center justify-between pb-2 border-b border-neutral-800 gap-2">
-                    <div className="flex items-center gap-2">
-                      <Baby className="w-4 h-4 text-[#D4AF37]" />
-                      <h4 className="text-xs font-mono text-[#FFE885] font-bold uppercase tracking-wider">
-                        5. Información de los Cachorros (Página 2 del Formato Oficial)
-                      </h4>
+                    <div className="space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <Baby className="w-4 h-4 text-[#D4AF37]" />
+                        <h4 className="text-xs font-mono text-[#FFE885] font-bold uppercase tracking-wider">
+                          5. Información de los Cachorros (Del 1 al 12 • Foto Anti-Fraude Obligatoria)
+                        </h4>
+                      </div>
+                      <p className="text-[11px] text-neutral-300">
+                        Para evitar fraudes, cada cachorro debe registrarse con todos sus datos y su fotografía individual. Con esta acta se genera 1 Aplicación para el Permanente por cachorro.
+                      </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-mono text-neutral-400">
-                        Total: {puppiesList.length} cachorros
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-mono text-neutral-300">
+                        {puppiesList.length} / 12 cachorros
                       </span>
+                      <button
+                        type="button"
+                        onClick={handleSyncPuppiesToCounts}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1F180D] border border-[#D4AF37]/60 text-[#FFE885] text-[11px] font-bold hover:bg-[#2C2213] transition-all cursor-pointer"
+                        title="Generar tarjetas exactas según # Total de Machos y # Total de Hembras"
+                      >
+                        <span>Ajustar a {litterData.totalMales}M + {litterData.totalFemales}H</span>
+                      </button>
                       <button
                         type="button"
                         onClick={handleAddPuppy}
@@ -2712,80 +3134,157 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {puppiesList.map((pup, idx) => (
-                      <div
-                        key={pup.id || idx}
-                        className="p-3.5 rounded-xl bg-[#090806] border border-neutral-800 hover:border-[#D4AF37]/60 transition-all space-y-2 relative"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-mono font-bold text-[#FFE885]">
-                            CACHORRO {idx + 1}
-                          </span>
-                          {puppiesList.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() => handleRemovePuppy(idx)}
-                              className="text-neutral-500 hover:text-rose-400 p-0.5"
-                              title="Eliminar este cachorro"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {puppiesList.map((pup, idx) => {
+                      const previewSrc = pup.photoPreviewUrl || pup.uploadedPhotoUrl;
+                      return (
+                        <div
+                          key={pup.id || idx}
+                          className="p-3.5 rounded-xl bg-[#090806] border border-neutral-800 hover:border-[#D4AF37]/60 transition-all space-y-2.5 relative"
+                        >
+                          <div className="flex items-center justify-between border-b border-neutral-800/80 pb-1.5">
+                            <span className="text-xs font-mono font-bold text-[#FFE885]">
+                              CACHORRO #{idx + 1}
+                            </span>
+                            {puppiesList.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemovePuppy(idx)}
+                                className="text-neutral-500 hover:text-rose-400 p-0.5 cursor-pointer"
+                                title="Eliminar este cachorro"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
 
-                        {/* Sexo Checkboxes */}
-                        <div className="flex items-center gap-4 text-xs text-neutral-300">
-                          <label className="flex items-center gap-1.5 cursor-pointer">
+                          {/* Foto Individual Anti-Fraude */}
+                          <div className="flex items-center gap-3 p-2 rounded-lg bg-[#12100B] border border-neutral-800">
+                            {previewSrc ? (
+                              <img
+                                src={previewSrc}
+                                alt={`Cachorro ${idx + 1}`}
+                                className="w-16 h-16 rounded-lg object-cover border border-[#D4AF37] shrink-0"
+                              />
+                            ) : (
+                              <div className="w-16 h-16 rounded-lg bg-black border border-dashed border-amber-500/60 flex flex-col items-center justify-center text-neutral-400 shrink-0">
+                                <Camera className="w-5 h-5 text-amber-400" />
+                                <span className="text-[9px] font-mono mt-0.5">SIN FOTO</span>
+                              </div>
+                            )}
+
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <span className="text-[10px] font-mono font-bold uppercase text-neutral-300 block">
+                                Foto Individual *
+                              </span>
+                              <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1E190E] border border-[#D4AF37]/70 text-[#FFE885] text-[11px] font-bold hover:bg-[#2B2212] cursor-pointer">
+                                <UploadCloud className="w-3 h-3 text-[#D4AF37]" />
+                                <span>{previewSrc ? 'Cambiar Foto' : 'Subir Foto'}</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0] || null;
+                                    handlePuppyPhotoChange(idx, file);
+                                  }}
+                                  className="sr-only"
+                                />
+                              </label>
+                              {pup.photoFile && (
+                                <span className="text-[10px] text-emerald-400 block truncate">
+                                  Lista: {pup.photoFile.name}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Sexo Radio */}
+                          <div className="flex items-center gap-4 text-xs text-neutral-300 pt-0.5">
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="radio"
+                                name={`gender-${pup.id}`}
+                                checked={pup.gender === 'Macho'}
+                                onChange={() => {
+                                  const copy = [...puppiesList];
+                                  copy[idx] = { ...copy[idx], gender: 'Macho' };
+                                  setPuppiesList(copy);
+                                }}
+                                className="accent-[#D4AF37]"
+                              />
+                              <span>Macho</span>
+                            </label>
+
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <input
+                                type="radio"
+                                name={`gender-${pup.id}`}
+                                checked={pup.gender === 'Hembra'}
+                                onChange={() => {
+                                  const copy = [...puppiesList];
+                                  copy[idx] = { ...copy[idx], gender: 'Hembra' };
+                                  setPuppiesList(copy);
+                                }}
+                                className="accent-[#D4AF37]"
+                              />
+                              <span>Hembra</span>
+                            </label>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] text-neutral-400 uppercase font-mono mb-1">
+                              Nombre / Identificador (Opcional)
+                            </label>
                             <input
-                              type="radio"
-                              name={`gender-${pup.id}`}
-                              checked={pup.gender === 'Macho'}
-                              onChange={() => {
+                              type="text"
+                              value={pup.name}
+                              onChange={(e) => {
                                 const copy = [...puppiesList];
-                                copy[idx].gender = 'Macho';
+                                copy[idx] = { ...copy[idx], name: e.target.value };
                                 setPuppiesList(copy);
                               }}
-                              className="accent-[#D4AF37]"
+                              placeholder={`ej: Cachorro ${idx + 1} / Collar Azul`}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-[#14120D] border border-neutral-700 text-xs text-white"
                             />
-                            <span>Macho</span>
-                          </label>
+                          </div>
 
-                          <label className="flex items-center gap-1.5 cursor-pointer">
+                          <div>
+                            <label className="block text-[10px] text-neutral-400 uppercase font-mono mb-1">
+                              Color / Marcas *
+                            </label>
                             <input
-                              type="radio"
-                              name={`gender-${pup.id}`}
-                              checked={pup.gender === 'Hembra'}
-                              onChange={() => {
+                              type="text"
+                              required
+                              value={pup.color}
+                              onChange={(e) => {
                                 const copy = [...puppiesList];
-                                copy[idx].gender = 'Hembra';
+                                copy[idx] = { ...copy[idx], color: e.target.value };
                                 setPuppiesList(copy);
                               }}
-                              className="accent-[#D4AF37]"
+                              placeholder="ej: Champagne Tri, Blue Merle"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-[#14120D] border border-neutral-700 text-xs text-white"
                             />
-                            <span>Hembra</span>
-                          </label>
-                        </div>
+                          </div>
 
-                        <div>
-                          <label className="block text-[10px] text-neutral-400 uppercase font-mono mb-1">
-                            Color / Marcas *
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={pup.color}
-                            onChange={(e) => {
-                              const copy = [...puppiesList];
-                              copy[idx].color = e.target.value;
-                              setPuppiesList(copy);
-                            }}
-                            placeholder="ej: Champagne Tri, Blue"
-                            className="w-full px-2.5 py-1.5 rounded-lg bg-[#14120D] border border-neutral-700 text-xs text-white"
-                          />
+                          <div>
+                            <label className="block text-[10px] text-neutral-400 uppercase font-mono mb-1">
+                              No. Microchip (si aplica)
+                            </label>
+                            <input
+                              type="text"
+                              value={pup.microchip}
+                              onChange={(e) => {
+                                const copy = [...puppiesList];
+                                copy[idx] = { ...copy[idx], microchip: e.target.value };
+                                setPuppiesList(copy);
+                              }}
+                              placeholder="15 dígitos ISO"
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-[#14120D] border border-neutral-700 text-xs font-mono text-white"
+                            />
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -2850,14 +3349,24 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                 </div>
 
                 {/* Action Buttons */}
-                <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
                     type="button"
+                    disabled={isGeneratingLitterPdf}
                     onClick={handleDownloadFilledLitterPdf}
-                    className="w-full sm:w-auto flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1E190E] border-2 border-[#D4AF37] hover:bg-[#2A2214] transition-all cursor-pointer"
+                    className="w-full sm:w-auto flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1E190E] border-2 border-[#D4AF37] hover:bg-[#2A2214] transition-all cursor-pointer disabled:opacity-60"
                   >
-                    <Download className="w-4 h-4 text-[#D4AF37]" />
-                    <span>Descargar Acta PDF con mis Datos (2 Pág.)</span>
+                    {isGeneratingLitterPdf ? <Loader2 className="w-4 h-4 animate-spin text-[#D4AF37]" /> : <Download className="w-4 h-4 text-[#D4AF37]" />}
+                    <span>{isGeneratingLitterPdf ? 'Generando PDF...' : 'Imprimir Acta de Camada (PDF con Fotos)'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleOpenPermanenteBatchModal}
+                    className="w-full sm:w-auto flex items-center justify-center gap-2 py-3.5 px-4 rounded-xl text-xs font-bold text-[#FFE885] bg-[#16120B] border border-[#D4AF37]/70 hover:bg-[#241C0F] transition-all cursor-pointer"
+                  >
+                    <FileCheck2 className="w-4 h-4 text-[#D4AF37]" />
+                    <span>Aplicaciones para el Permanente ({puppiesList.length})</span>
                   </button>
 
                   <button
@@ -2866,7 +3375,7 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     className="w-full flex-1 flex items-center justify-center gap-2 py-3.5 px-6 rounded-xl font-black text-xs sm:text-sm text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all shadow-xl cursor-pointer disabled:opacity-60"
                   >
                     {submittingProcedure === 'litter' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Baby className="w-4 h-4" />}
-                    <span>{submittingProcedure === 'litter' ? 'Guardando Camada...' : 'Enviar Registro de Camada Oficial en Línea'}</span>
+                    <span>{submittingProcedure === 'litter' ? 'Guardando Camada y Fotos...' : 'Enviar Registro de Camada Oficial en Línea'}</span>
                   </button>
                 </div>
               </form>
@@ -2881,26 +3390,48 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
                     FOLIO DE SEGUIMIENTO: {submittedFolios.litter}
                   </div>
                 )}
-                <p className="text-xs text-neutral-300 max-w-md mx-auto leading-relaxed">
-                  Se ha registrado en línea la camada de {puppiesList.length} cachorros ({litterData.totalMales} machos, {litterData.totalFemales} hembras) con padre {litterData.fatherName || litterData.fatherInbr} y madre {litterData.motherName || litterData.motherInbr}.
+                <p className="text-xs text-neutral-300 max-w-xl mx-auto leading-relaxed">
+                  Se registró en línea la camada de <strong className="text-white">{puppiesList.length} cachorros</strong> con sus fotografías anti-fraude ({litterData.totalMales} machos, {litterData.totalFemales} hembras), padre <strong className="text-[#FFE885]">{litterData.fatherName || litterData.fatherInbr}</strong> y madre <strong className="text-[#FFE885]">{litterData.motherName || litterData.motherInbr}</strong>.
                 </p>
+
+                <div className="max-w-xl mx-auto p-3.5 rounded-xl bg-[#16120B] border border-[#D4AF37]/60 text-xs text-neutral-200 text-left space-y-1">
+                  <div className="font-bold text-[#FFE885] flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-[#D4AF37]" />
+                    <span>Paso 2: Entrega e Impresión de Aplicaciones para el Permanente (1 por cachorro)</span>
+                  </div>
+                  <p className="text-[11px] text-neutral-300 leading-relaxed">
+                    Descarga ahora las <strong className="text-white">{puppiesList.length} Aplicaciones para el Permanente</strong> (una hoja física por cachorro) para entregarlas a cada comprador. El Certificado Permanente definitivo se emite cuando el nuevo dueño realiza su pago en línea.
+                  </p>
+                </div>
+
                 {emailSentMap.litter ? (
                   <div className="max-w-md mx-auto p-2.5 rounded-xl bg-emerald-900/40 border border-emerald-500/50 text-[11px] text-emerald-200 font-semibold">
-                    Copia enviada automáticamente al correo {INBR_OFFICIAL_EMAIL}.
+                    Copia con fotos enviada automáticamente al correo {INBR_OFFICIAL_EMAIL}.
                   </div>
                 ) : (
                   <div className="max-w-md mx-auto p-3 rounded-xl bg-amber-950/60 border border-amber-500/60 text-[11px] text-amber-200 space-y-1">
                     <div className="font-bold text-amber-300">Guardado en Bandeja INBR (Correo automático pendiente en el servidor)</div>
-                    <div>Tu acta de camada ya quedó guardada en el Panel Maestro, pero el servidor aún no tiene credenciales SMTP/Resend activas para enviarla directo a {INBR_OFFICIAL_EMAIL}. Usa el botón inferior para mandar copia desde tu correo.</div>
+                    <div>Tu acta de camada y fotos ya quedaron guardadas en el Panel Maestro, pero el servidor aún no tiene credenciales SMTP/Resend activas para enviarla directo a {INBR_OFFICIAL_EMAIL}. Usa el botón inferior para mandar copia desde tu correo.</div>
                     {emailErrorMap.litter && <div className="text-[10px] font-mono text-amber-300/80">{emailErrorMap.litter}</div>}
                   </div>
                 )}
                 <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <button
-                    onClick={handleDownloadFilledLitterPdf}
-                    className="px-4 py-2 rounded-xl text-xs font-bold text-black bg-gold-gradient hover:brightness-110 shadow cursor-pointer"
+                    type="button"
+                    onClick={handleOpenPermanenteBatchModal}
+                    className="px-4 py-2.5 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 shadow flex items-center gap-1.5 cursor-pointer"
                   >
-                    Descargar Acta Oficial en PDF (2 Páginas)
+                    <Printer className="w-4 h-4" />
+                    <span>Generar e Imprimir Aplicaciones para el Permanente ({puppiesList.length} Hojas)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isGeneratingLitterPdf}
+                    onClick={handleDownloadFilledLitterPdf}
+                    className="px-4 py-2.5 rounded-xl text-xs font-bold text-[#FFE885] bg-[#1E190E] border border-[#D4AF37] hover:bg-[#2A2214] shadow flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    {isGeneratingLitterPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-[#D4AF37]" />}
+                    <span>Descargar Acta de Camada PDF (con Fotos)</span>
                   </button>
                   <a
                     href={`mailto:${INBR_OFFICIAL_EMAIL}?subject=${encodeURIComponent(`Registro de Camada INBR - ${litterData.breed} (${submittedFolios.litter || 'Nueva'})`)}&body=${encodeURIComponent(`Folio: ${submittedFolios.litter || 'En línea'}\nTrámite: Registro de Camada\nRaza: ${litterData.breed}\nPadre: ${litterData.fatherName} (${litterData.fatherInbr})\nMadre: ${litterData.motherName} (${litterData.motherInbr})\nCachorros: ${puppiesList.length} (${litterData.totalMales}M / ${litterData.totalFemales}H)\nPropietario Camada: ${litterData.litterOwnerName}\nEmail: ${litterData.litterOwnerEmail}\nVideo Tracking: ${camadaVideoResult?.trackingId || 'No adjunto'}`)}`}
@@ -3217,6 +3748,13 @@ export const OnlineTramiteFormsWorkspace: React.FC<OnlineTramiteFormsWorkspacePr
             )}
           </div>
         )}
+
+      {/* Modal para Imprimir / Descargar Aplicaciones para el Permanente (1 por cachorro) */}
+      <LitterPermanenteBatchModal
+        isOpen={isPermBatchModalOpen}
+        onClose={() => setIsPermBatchModalOpen(false)}
+        litter={permBatchContext}
+      />
     </div>
   );
 };

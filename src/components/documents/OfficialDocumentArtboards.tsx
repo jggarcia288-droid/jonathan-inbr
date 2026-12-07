@@ -11,6 +11,7 @@ import {
   TierThemePalette,
 } from '../../utils/documentThemes';
 import { PedigreeQrBadge } from '../PedigreeQrBadge';
+import { hasRealSpecimenPhoto } from '../../utils/breedImages';
 
 export function getCertArtboardDims(orientation: 'vertical' | 'horizontal') {
   return orientation === 'horizontal'
@@ -265,6 +266,24 @@ const MetallicSealSvg: React.FC<{ palette: TierThemePalette; size?: number; uid:
   );
 };
 
+export interface PermanenteApplicationOverride {
+  sellerName?: string;
+  sellerSignature?: string;
+  newOwnerName?: string;
+  newOwnerAddress?: string;
+  newOwnerZip?: string;
+  newOwnerCity?: string;
+  newOwnerState?: string;
+  newOwnerEmail?: string;
+  newOwnerPhone?: string;
+  puppyNumberLabel?: string;
+  puppyPhotoUrl?: string;
+  microchip?: string;
+  issuedDate?: string;
+  destinatarioName?: string;
+  destinatarioSub?: string;
+}
+
 export interface OfficialSheetProps extends ArtboardInteractionProps {
   id: string;
   dog: DogRecord;
@@ -276,6 +295,7 @@ export interface OfficialSheetProps extends ArtboardInteractionProps {
   showPhoto?: boolean;
   transparentLayer?: boolean;
   forceShow4G?: boolean;
+  applicationOverride?: PermanenteApplicationOverride;
 }
 
 /* ============================================================================
@@ -642,6 +662,19 @@ export const BackGenogramArtboard: React.FC<OfficialSheetProps> = ({
     const displayReg = !isEmpty && node?.regNumber && node.regNumber !== '—' ? node.regNumber : '';
 
     const accentStrip = lineAccent === 'sire' ? palette.borderOuter : palette.borderInner;
+    const ancestorPhoto = node?.dogRecord?.imageUrl;
+    const showAncestorPhoto = !isEmpty && compactLevel <= 3 && hasRealSpecimenPhoto(ancestorPhoto);
+    const thumbSizeClass =
+      compactLevel === 1
+        ? isVert
+          ? 'w-14 h-14'
+          : 'w-12 h-12'
+        : compactLevel === 2
+        ? isVert
+          ? 'w-9 h-9'
+          : 'w-8 h-8'
+        : 'w-6 h-6';
+
     const nameFontClass =
       compactLevel === 1
         ? isVert
@@ -671,40 +704,55 @@ export const BackGenogramArtboard: React.FC<OfficialSheetProps> = ({
           borderLeftColor: accentStrip,
           borderLeftWidth: compactLevel === 4 ? '3px' : '4px',
         }}
-        className={`w-full h-full rounded-lg border flex flex-col justify-center overflow-hidden ${
+        className={`w-full h-full rounded-lg border flex items-center gap-2 overflow-hidden ${
           compactLevel === 4 ? 'px-2 py-0.5' : compactLevel === 3 ? 'px-2.5 py-1' : 'px-3 py-1.5'
         }`}
       >
-        <div className="flex items-center justify-between gap-1 min-w-0">
-          <span
-            style={{ color: palette.inkMuted }}
-            className="text-[8px] font-mono font-bold uppercase tracking-wider truncate"
+        {showAncestorPhoto && (
+          <div
+            style={{ borderColor: palette.borderOuter }}
+            className={`${thumbSizeClass} rounded-md border overflow-hidden shrink-0 bg-black shadow-sm`}
           >
-            {roleTag}
-          </span>
-          {displayReg && (
+            <img
+              src={ancestorPhoto}
+              alt={displayName}
+              crossOrigin="anonymous"
+              className="w-full h-full object-cover"
+            />
+          </div>
+        )}
+        <div className="flex-1 min-w-0 flex flex-col justify-center">
+          <div className="flex items-center justify-between gap-1 min-w-0">
             <span
-              style={{ color: palette.accentText }}
-              className="text-[8px] font-mono font-bold shrink-0"
+              style={{ color: palette.inkMuted }}
+              className="text-[8px] font-mono font-bold uppercase tracking-wider truncate"
             >
-              {displayReg}
+              {roleTag}
+            </span>
+            {displayReg && (
+              <span
+                style={{ color: palette.accentText }}
+                className="text-[8px] font-mono font-bold shrink-0"
+              >
+                {displayReg}
+              </span>
+            )}
+          </div>
+          <strong
+            style={{ color: isEmpty ? palette.inkMuted : palette.inkPrimary }}
+            className={`font-black uppercase leading-tight truncate block ${nameFontClass}`}
+          >
+            {displayName}
+          </strong>
+          {displayColor && compactLevel <= 3 && (
+            <span
+              style={{ color: palette.inkSecondary }}
+              className="text-[8.5px] truncate block leading-tight mt-0.5"
+            >
+              {displayColor}
             </span>
           )}
         </div>
-        <strong
-          style={{ color: isEmpty ? palette.inkMuted : palette.inkPrimary }}
-          className={`font-black uppercase leading-tight truncate block ${nameFontClass}`}
-        >
-          {displayName}
-        </strong>
-        {displayColor && compactLevel <= 3 && (
-          <span
-            style={{ color: palette.inkSecondary }}
-            className="text-[8.5px] truncate block leading-tight mt-0.5"
-          >
-            {displayColor}
-          </span>
-        )}
       </div>
     );
   };
@@ -807,6 +855,20 @@ export const BackGenogramArtboard: React.FC<OfficialSheetProps> = ({
               REG: <strong style={{ color: palette.headerText }}>{valOrXXX(dog.regNumber)}</strong> • CHIP: {valOrXXX(dog.microchip)} • {valOrXXX(dog.breed)} • {valOrXXX(dog.color)}
             </div>
           </ArtboardField>
+
+          {hasRealSpecimenPhoto(dog.imageUrl) && (
+            <div
+              style={{ borderColor: palette.borderAccent }}
+              className="w-[74px] h-[74px] rounded-xl border-2 overflow-hidden shrink-0 bg-black shadow-md"
+            >
+              <img
+                src={dog.imageUrl}
+                alt={dog.name}
+                crossOrigin="anonymous"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          )}
 
           <div className="shrink-0 text-right">
             <span
@@ -1386,6 +1448,7 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
   onFieldPointerDown,
   onFieldResizeDown,
   onSelectField,
+  applicationOverride,
 }) => {
   const palette = TIER_THEMES[tier];
   const dims = getCertArtboardDims(orientation);
@@ -1409,16 +1472,34 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
   const damName = pedigree?.dam?.name && pedigree.dam.name !== 'SIN REGISTRO' ? pedigree.dam.name : valOrXXX(dog.dam);
   const damReg = pedigree?.dam?.regNumber && pedigree.dam.regNumber !== '—' ? pedigree.dam.regNumber : valOrXXX(dog.damReg);
 
-  const todayFormatted = new Date().toLocaleDateString('es-MX', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
+  const todayFormatted =
+    applicationOverride?.issuedDate ||
+    new Date().toLocaleDateString('es-MX', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+
+  const sellerLineText = [
+    applicationOverride?.sellerName,
+    applicationOverride?.sellerSignature && applicationOverride.sellerSignature !== applicationOverride.sellerName
+      ? `(Firma: ${applicationOverride.sellerSignature})`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' — ');
+
+  const puppyRegDisplay = applicationOverride?.puppyNumberLabel || valOrXXX(dog.regNumber);
+  const puppyPhotoSrc = applicationOverride?.puppyPhotoUrl || (dog.imageUrl && !dog.imageUrl.includes('default-dog') ? dog.imageUrl : '');
+  const destinatarioTitle = applicationOverride?.destinatarioName || applicationOverride?.newOwnerName || valOrXXX(dog.owner);
+  const destinatarioSub =
+    applicationOverride?.destinatarioSub ||
+    `${valOrXXX(dog.country, 'MÉXICO / INTERNACIONAL')} • ${valOrXXX(dog.breeder)}`;
 
   const blankLine = (label: string, val?: string, minLineWidthClass = 'flex-1') => (
     <div className="flex items-end gap-2 text-[14px] leading-none">
       <span className="font-sans font-semibold text-black whitespace-nowrap uppercase">{label}</span>
-      <div className={`${minLineWidthClass} border-b-[1.5px] border-neutral-800 pb-0.5 text-center font-bold uppercase text-black`}>
+      <div className={`${minLineWidthClass} border-b-[1.5px] border-neutral-800 pb-0.5 text-center font-bold uppercase text-black min-h-[18px]`}>
         {val || ''}
       </div>
     </div>
@@ -1501,15 +1582,15 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
 
       {/* Main Content Inside Inner Border */}
       <div className="relative z-10 flex flex-col justify-between h-full px-[102px] py-[106px]">
-        {/* TOP HEADER: Logo Crest + Official Headings */}
-        <div className="flex items-start gap-6 pb-3">
-          <ArtboardField {...interaction} fieldKey="logoOffset" label="Sello INBR" isImage className="ml-8 shrink-0">
+        {/* TOP HEADER: Logo Crest + Official Headings + Optional Puppy Anti-Fraud Photo */}
+        <div className="flex items-start gap-5 pb-3">
+          <ArtboardField {...interaction} fieldKey="logoOffset" label="Sello INBR" isImage className="ml-6 shrink-0">
             <div className="w-[104px] h-[104px] rounded-full border-2 overflow-hidden bg-black shadow-md" style={{ borderColor: accentHex }}>
               <img src={logoUrl} alt="INBR Logo" crossOrigin="anonymous" className="w-full h-full object-cover" />
             </div>
           </ArtboardField>
 
-          <ArtboardField {...interaction} fieldKey="headerTitleOffset" label="Encabezado Permanente" className="flex-1 text-center pr-12 pt-1">
+          <ArtboardField {...interaction} fieldKey="headerTitleOffset" label="Encabezado Permanente" className="flex-1 text-center pt-1">
             <h1 className="text-[19px] font-black tracking-wide text-black uppercase">
               INTERNATIONAL BREEDS REGISTRY®
             </h1>
@@ -1520,6 +1601,27 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
               APLICACIÓN PARA EL PERMANENTE
             </h2>
           </ArtboardField>
+
+          {puppyPhotoSrc ? (
+            <div className="shrink-0 flex flex-col items-center gap-1 pr-2">
+              <div
+                className="w-[104px] h-[104px] rounded-lg border-2 overflow-hidden bg-neutral-100 shadow-sm"
+                style={{ borderColor: accentHex }}
+              >
+                <img
+                  src={puppyPhotoSrc}
+                  alt="Foto del cachorro"
+                  crossOrigin="anonymous"
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <span className="text-[9px] font-mono font-bold uppercase text-neutral-700 tracking-wider">
+                FOTO ANTI-FRAUDE
+              </span>
+            </div>
+          ) : (
+            <div className="w-[48px] shrink-0" />
+          )}
         </div>
 
         {/* FORM SECTIONS */}
@@ -1527,24 +1629,24 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
           {/* VENDEDOR */}
           <div className="space-y-3">
             <h3 className="text-[15px] font-black uppercase text-black">VENDEDOR</h3>
-            {blankLine('NOMBRE Y FIRMA DEL VENDEDOR')}
+            {blankLine('NOMBRE Y FIRMA DEL VENDEDOR', sellerLineText)}
           </div>
 
           {/* INFORMACIÓN DEL NUEVO REGISTRANTE */}
           <div className="space-y-3.5">
             <h3 className="text-[15px] font-black uppercase text-black">INFORMACIÓN DEL NUEVO REGISTRANTE</h3>
-            {blankLine('NOMBRE Y FIRMA REQUERIDAS')}
+            {blankLine('NOMBRE Y FIRMA REQUERIDAS', applicationOverride?.newOwnerName)}
             <div className="grid grid-cols-12 gap-4">
-              <div className="col-span-9">{blankLine('DIRECCIÓN')}</div>
-              <div className="col-span-3">{blankLine('C.P.')}</div>
+              <div className="col-span-9">{blankLine('DIRECCIÓN', applicationOverride?.newOwnerAddress)}</div>
+              <div className="col-span-3">{blankLine('C.P.', applicationOverride?.newOwnerZip)}</div>
             </div>
             <div className="grid grid-cols-12 gap-4">
-              <div className="col-span-6">{blankLine('CIUDAD')}</div>
-              <div className="col-span-6">{blankLine('ESTADO/PROVINCIA')}</div>
+              <div className="col-span-6">{blankLine('CIUDAD', applicationOverride?.newOwnerCity)}</div>
+              <div className="col-span-6">{blankLine('ESTADO/PROVINCIA', applicationOverride?.newOwnerState)}</div>
             </div>
             <div className="grid grid-cols-12 gap-4">
-              <div className="col-span-6">{blankLine('E-MAIL')}</div>
-              <div className="col-span-6">{blankLine('TELÉFONO')}</div>
+              <div className="col-span-6">{blankLine('E-MAIL', applicationOverride?.newOwnerEmail)}</div>
+              <div className="col-span-6">{blankLine('TELÉFONO', applicationOverride?.newOwnerPhone)}</div>
             </div>
           </div>
 
@@ -1581,7 +1683,7 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
             <div className="flex items-end gap-3 text-[13px] font-black uppercase">
               <span>PUPPY&apos;S INBR REGISTRATION NUMBER</span>
               <span className="w-[240px] border-b border-black pb-0.5 text-center font-mono text-[15px]">
-                {valOrXXX(dog.regNumber)}
+                {puppyRegDisplay}
               </span>
               <span>.</span>
               <span>BIRTHDATE</span>
@@ -1599,6 +1701,14 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
               <span className="flex-1 border-b border-black pb-0.5 text-center text-[15px]">
                 {valOrXXX(dog.color)}
               </span>
+              {(applicationOverride?.microchip || dog.microchip) && (
+                <>
+                  <span>CHIP</span>
+                  <span className="w-[185px] border-b border-black pb-0.5 text-center font-mono text-[13px]">
+                    {applicationOverride?.microchip || dog.microchip}
+                  </span>
+                </>
+              )}
             </div>
 
             <div className="flex items-end gap-3 text-[13px] font-black uppercase">
@@ -1627,7 +1737,7 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
           {/* INFORMACIÓN DE PAGO */}
           <div className="space-y-3 pt-1">
             <h3 className="text-[15px] font-black uppercase text-black">INFORMACIÓN DE PAGO</h3>
-            {blankLine('NOMBRE DEL TITULAR DE LA TARJETA')}
+            {blankLine('NOMBRE DEL TITULAR DE LA TARJETA / COMPROBANTE')}
             <div className="grid grid-cols-12 gap-4">
               <div className="col-span-9">{blankLine('DIRECCIÓN')}</div>
               <div className="col-span-3">{blankLine('C.P.')}</div>
@@ -1641,12 +1751,12 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
               <div className="col-span-6">{blankLine('TELÉFONO')}</div>
             </div>
             <div className="grid grid-cols-12 gap-4">
-              <div className="col-span-6">{blankLine('NÚMERO DE TARJETA')}</div>
+              <div className="col-span-6">{blankLine('NÚMERO DE TARJETA / REFERENCIA DE DEPÓSITO')}</div>
               <div className="col-span-6">{blankLine('FECHA DE VENCIMIENTO')}</div>
             </div>
             <div className="grid grid-cols-12 gap-4">
-              <div className="col-span-6">{blankLine('FIRMA')}</div>
-              <div className="col-span-6">{blankLine('CVV')}</div>
+              <div className="col-span-6">{blankLine('FIRMA DEL COMPRADOR')}</div>
+              <div className="col-span-6">{blankLine('CVV / MONTO PAGADO')}</div>
             </div>
           </div>
         </div>
@@ -1669,10 +1779,10 @@ export const PermanenteApplicationArtboard: React.FC<OfficialSheetProps> = ({
             <div className="col-span-6 pl-4 space-y-1">
               <span className="block text-[15px] font-black uppercase text-black">DESTINATARIO</span>
               <strong className="block text-[16px] font-black uppercase text-black leading-tight">
-                {valOrXXX(dog.owner)}
+                {destinatarioTitle}
               </strong>
               <span className="block text-[13px] font-semibold uppercase text-neutral-800">
-                {valOrXXX(dog.country, 'MÉXICO / INTERNACIONAL')} • {valOrXXX(dog.breeder)}
+                {destinatarioSub}
               </span>
             </div>
           </div>

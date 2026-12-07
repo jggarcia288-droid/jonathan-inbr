@@ -6,6 +6,7 @@ import { DogRecord } from '../data/registryData';
 import { PedigreeQrBadge } from './PedigreeQrBadge';
 import { InteractivePedigreeTree } from './InteractivePedigreeTree';
 import { resolveDogLevel, TIER_THEMES } from '../utils/documentThemes';
+import { hasRealSpecimenPhoto, getBreedImageByIdOrName } from '../utils/breedImages';
 import {
   ShieldCheck, 
   Search, 
@@ -18,6 +19,7 @@ import {
   FileSpreadsheet,
   Dna,
   ArrowLeft,
+  ZoomIn,
   X
 } from 'lucide-react';
 
@@ -42,6 +44,7 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
   const [notFound, setNotFound] = useState(false);
   const [isSearchingOnline, setIsSearchingOnline] = useState(false);
   const [showInteractiveTree, setShowInteractiveTree] = useState(false);
+  const [photoModalUrl, setPhotoModalUrl] = useState<string | null>(null);
 
   const handleVerify = async (searchQuery?: string) => {
     const q = searchQuery !== undefined ? searchQuery : query;
@@ -249,9 +252,40 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
             {/* Dog Card Details */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
               <div className="md:col-span-4 flex flex-col items-center">
-                <div className="w-44 h-48 rounded-2xl overflow-hidden border-2 border-[#D4AF37] shadow-xl bg-black">
-                  <img src={result.imageUrl} alt={result.name} className="w-full h-full object-cover" />
-                </div>
+                {(() => {
+                  const hasRealPhoto = hasRealSpecimenPhoto(result.imageUrl);
+                  const dogKey = result.regNumber || result.name;
+                  const displayPhoto = result.imageUrl || getBreedImageByIdOrName(dogKey, result.breed);
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setPhotoModalUrl(displayPhoto)}
+                        title="Ampliar fotografía del ejemplar"
+                        className="group relative w-48 h-52 rounded-2xl overflow-hidden border-2 border-[#D4AF37] shadow-xl bg-black cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#FFE885]"
+                      >
+                        <img
+                          src={displayPhoto}
+                          alt={result.name}
+                          onError={(e) => {
+                            e.currentTarget.src = getBreedImageByIdOrName(dogKey, result.breed);
+                          }}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <span className="absolute bottom-2 right-2 p-1.5 rounded-lg bg-black/75 border border-[#D4AF37]/60 text-[#FFE885] opacity-90 group-hover:opacity-100 transition-opacity">
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </span>
+                      </button>
+                      <span
+                        className={`mt-2 text-[10px] font-mono uppercase tracking-wider ${
+                          hasRealPhoto ? 'text-emerald-400 font-bold' : 'text-neutral-400'
+                        }`}
+                      >
+                        {hasRealPhoto ? 'Foto Oficial del Ejemplar' : 'Imagen ilustrativa de raza'}
+                      </span>
+                    </>
+                  );
+                })()}
                 <div className="mt-3 flex flex-col items-center">
                   <PedigreeQrBadge dog={result} size="sm" label="QR de Verificación" />
                 </div>
@@ -367,6 +401,43 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
           </div>
         )}
       </div>
+
+      {/* Modal para ampliar foto del ejemplar verificado */}
+      {photoModalUrl && result && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+          onClick={() => setPhotoModalUrl(null)}
+        >
+          <div
+            className="relative max-w-2xl w-full rounded-2xl bg-[#12100B] border-2 border-[#D4AF37] p-3 shadow-2xl space-y-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-2 py-1">
+              <div>
+                <h4 className="text-sm font-black text-[#FFE885] uppercase">{result.name}</h4>
+                <p className="text-[11px] font-mono text-neutral-400">
+                  {result.regNumber} • {result.breed}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoModalUrl(null)}
+                className="p-1.5 rounded-lg bg-neutral-900 hover:bg-neutral-800 text-neutral-300 hover:text-white cursor-pointer"
+                title="Cerrar vista ampliada"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="rounded-xl overflow-hidden bg-black border border-neutral-800 max-h-[75vh] flex items-center justify-center">
+              <img
+                src={photoModalUrl}
+                alt={result.name}
+                className="max-h-[75vh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

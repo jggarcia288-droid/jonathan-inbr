@@ -1,4 +1,5 @@
 import { DogRecord } from '../data/registryData';
+import { hasRealSpecimenPhoto } from './breedImages';
 
 export interface PedigreeNode {
   name: string;
@@ -162,6 +163,7 @@ function ancestorCandidateScore(
     score += 10;
   }
   if (candidate.owner && candidate.owner !== 'Criadero Oficial INBR') score += 2;
+  if (hasRealSpecimenPhoto(candidate.imageUrl)) score += 12;
   return score;
 }
 

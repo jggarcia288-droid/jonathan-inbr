@@ -11,6 +11,8 @@ import {
   fetchEmailDispatchStatus,
   sendTestInbrEmail,
   resendTramiteEmail,
+  uploadTramiteAttachment,
+  SUPABASE_BUCKETS,
   EmailDispatchStatus,
   OnlineTramiteRecord,
   TramiteProcedureType,
@@ -49,7 +51,7 @@ import {
   getCertArtboardDims,
   PVC_ARTBOARD_DIMS
 } from './documents/OfficialDocumentArtboards';
-import { BREED_IMAGES } from '../utils/breedImages';
+import { BREED_IMAGES, getBreedImageByIdOrName, hasRealSpecimenPhoto } from '../utils/breedImages';
 import { AdminSidebar, AdminTabKey } from './admin/AdminSidebar';
 import { AdminExecutiveTeamEditor } from './admin/AdminExecutiveTeamEditor';
 import { AdminJudgesEditor } from './admin/AdminJudgesEditor';
@@ -61,6 +63,11 @@ import { AdminChampionsEditor } from './admin/AdminChampionsEditor';
 import { AdminDocumentDesigner } from './admin/AdminDocumentDesigner';
 import { AdminVisualPageEditor } from './admin/AdminVisualPageEditor';
 import { PedigreeQrBadge } from './PedigreeQrBadge';
+import { buildLitterFormPdfWithPhotos } from '../utils/officialFormPdfGenerator';
+import {
+  LitterPermanenteBatchModal,
+  LitterContextForPermanente,
+} from './LitterPermanenteBatchModal';
 import { 
   getActivityLogs, 
   addActivityLog, 
@@ -200,7 +207,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     remainingInactivitySeconds,
     resetInactivityTimer
   } = useAuth();
-  const { dogs, genogramDogs, allPedigreeDogs, breeders, isLoadingSupabase, refreshFromSupabase, updateDogRecord, deleteDogRecord } = useRegistry();
+  const { dogs, genogramDogs, allPedigreeDogs, breeders, isLoadingSupabase, refreshFromSupabase, addDogsFromExcel, updateDogRecord, deleteDogRecord } = useRegistry();
   const { content, updateContent, resetContent } = useDynamicContent();
   const { unreadCount } = useNotifications();
   const [editingDogReg, setEditingDogReg] = useState<string | null>(null);
@@ -216,6 +223,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     dam: string;
     dna: string;
     level: 'ORO' | 'PLATA' | 'BRONCE' | '';
+    imageUrl: string;
   }>({
     regNumber: '',
     name: '',
@@ -228,9 +236,57 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     dam: '',
     dna: '',
     level: '',
+    imageUrl: '',
   });
   const [dogActionMessage, setDogActionMessage] = useState<string | null>(null);
   const [isSavingDogEdit, setIsSavingDogEdit] = useState<boolean>(false);
+  const [isUploadingEditPhoto, setIsUploadingEditPhoto] = useState<boolean>(false);
+  const [isUploadingQuickPhoto, setIsUploadingQuickPhoto] = useState<boolean>(false);
+
+  const [isNewDogFormOpen, setIsNewDogFormOpen] = useState<boolean>(false);
+  const [isSavingNewDog, setIsSavingNewDog] = useState<boolean>(false);
+  const [isUploadingNewDogPhoto, setIsUploadingNewDogPhoto] = useState<boolean>(false);
+  const [newDogDraft, setNewDogDraft] = useState<{
+    regNumber: string;
+    tableCategory: 'OFICIAL' | 'CAMADA' | 'EDICION_ESPECIAL' | 'GENOGRAMA';
+    name: string;
+    breed: string;
+    variety: string;
+    gender: 'Macho' | 'Hembra';
+    color: string;
+    dob: string;
+    microchip: string;
+    owner: string;
+    breeder: string;
+    country: string;
+    sire: string;
+    sireReg: string;
+    dam: string;
+    damReg: string;
+    dna: string;
+    level: 'ORO' | 'PLATA' | 'BRONCE';
+    imageUrl: string;
+  }>({
+    regNumber: '',
+    tableCategory: 'OFICIAL',
+    name: '',
+    breed: 'American Bully',
+    variety: 'Standard',
+    gender: 'Macho',
+    color: '',
+    dob: '',
+    microchip: '',
+    owner: '',
+    breeder: '',
+    country: 'México',
+    sire: '',
+    sireReg: '',
+    dam: '',
+    damReg: '',
+    dna: 'XXX',
+    level: 'ORO',
+    imageUrl: '',
+  });
 
   // Login Form State (Strict security: inputs always start empty, no saved plaintext)
   const [usernameInput, setUsernameInput] = useState('');
@@ -312,6 +368,106 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   const [isTestingEmail, setIsTestingEmail] = useState<boolean>(false);
   const [emailActionFeedback, setEmailActionFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [resendingTramiteFolio, setResendingTramiteFolio] = useState<string | null>(null);
+  const [downloadingLitterFolio, setDownloadingLitterFolio] = useState<string | null>(null);
+  const [adminPermBatchContext, setAdminPermBatchContext] = useState<LitterContextForPermanente | null>(null);
+  const [isAdminPermBatchOpen, setIsAdminPermBatchOpen] = useState<boolean>(false);
+
+  const buildLitterBatchFromTramite = (item: OnlineTramiteRecord): LitterContextForPermanente => {
+    const fp = item.formPayload || {};
+    const rawPups = Array.isArray(fp.puppies) ? fp.puppies : [];
+    const cleanFolio = (item.trackingFolio || 'CAM').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+    return {
+      trackingFolio: item.trackingFolio,
+      breed: fp.breed || 'American Bully',
+      birthDate: fp.birthDate || '',
+      fatherName: fp.fatherName || '',
+      fatherInbr: fp.fatherInbr || '',
+      motherName: fp.motherName || '',
+      motherInbr: fp.motherInbr || '',
+      litterOwnerName: fp.litterOwnerName || item.applicantName || '',
+      litterOwnerSignature: fp.litterOwnerSignature || '',
+      litterOwnerCity: fp.litterOwnerCity || '',
+      litterOwnerCountry: fp.litterOwnerCountry || '',
+      puppies: rawPups.map((p: any, idx: number) => ({
+        name: p?.name || `Cachorro ${idx + 1} (${p?.gender || 'Macho'})`,
+        gender: p?.gender === 'Hembra' ? 'Hembra' : 'Macho',
+        color: p?.color || '',
+        microchip: p?.microchip || '',
+        puppyRegNumber: p?.puppyRegNumber || `${cleanFolio}-${String(idx + 1).padStart(2, '0')}`,
+        photoUrl: p?.photoUrl || item.attachments?.[`puppyPhoto_${idx}`] || undefined,
+      })),
+    };
+  };
+
+  const handleOpenTramitePermanenteBatch = (item: OnlineTramiteRecord) => {
+    setAdminPermBatchContext(buildLitterBatchFromTramite(item));
+    setIsAdminPermBatchOpen(true);
+  };
+
+  const handleDownloadTramiteLitterPdf = async (item: OnlineTramiteRecord) => {
+    setDownloadingLitterFolio(item.trackingFolio);
+    try {
+      const fp = item.formPayload || {};
+      const rawPups = Array.isArray(fp.puppies) ? fp.puppies : [];
+      const puppyPhotoSources = rawPups.map(
+        (p: any, idx: number) => p?.photoUrl || item.attachments?.[`puppyPhoto_${idx}`] || undefined
+      );
+      const pdf = await buildLitterFormPdfWithPhotos(
+        {
+          trackingFolio: item.trackingFolio,
+          breed: fp.breed,
+          birthDate: fp.birthDate,
+          matingDate: fp.matingDate,
+          totalMales: fp.totalMales,
+          totalFemales: fp.totalFemales,
+          fatherInbr: fp.fatherInbr,
+          fatherName: fp.fatherName,
+          fatherOwner: fp.fatherOwner,
+          fatherOwnerSignature: fp.fatherOwnerSignature,
+          fatherCoOwner: fp.fatherCoOwner,
+          fatherCoOwnerSignature: fp.fatherCoOwnerSignature,
+          fatherAddress: fp.fatherAddress,
+          fatherCity: fp.fatherCity,
+          fatherState: fp.fatherState,
+          fatherZip: fp.fatherZip,
+          fatherCountry: fp.fatherCountry,
+          fatherEmail: fp.fatherEmail,
+          motherInbr: fp.motherInbr,
+          motherName: fp.motherName,
+          motherOwner: fp.motherOwner,
+          motherOwnerSignature: fp.motherOwnerSignature,
+          motherCoOwner: fp.motherCoOwner,
+          motherCoOwnerSignature: fp.motherCoOwnerSignature,
+          motherAddress: fp.motherAddress,
+          motherCity: fp.motherCity,
+          motherState: fp.motherState,
+          motherZip: fp.motherZip,
+          motherCountry: fp.motherCountry,
+          motherEmail: fp.motherEmail,
+          litterOwnerName: fp.litterOwnerName || item.applicantName,
+          litterOwnerSignature: fp.litterOwnerSignature,
+          litterOwnerAddress: fp.litterOwnerAddress,
+          litterOwnerCity: fp.litterOwnerCity,
+          litterOwnerState: fp.litterOwnerState,
+          litterOwnerZip: fp.litterOwnerZip,
+          litterOwnerCountry: fp.litterOwnerCountry,
+          litterOwnerEmail: fp.litterOwnerEmail || item.applicantEmail,
+          puppies: rawPups.map((p: any, idx: number) => ({
+            name: p?.name,
+            gender: p?.gender,
+            color: p?.color,
+            microchip: p?.microchip,
+            puppyRegNumber: p?.puppyRegNumber || `#${idx + 1}`,
+            photoUrl: puppyPhotoSources[idx],
+          })),
+        },
+        puppyPhotoSources
+      );
+      pdf.save(`INBR_Acta_Camada_${item.trackingFolio}.pdf`);
+    } finally {
+      setDownloadingLitterFolio(null);
+    }
+  };
 
   const loadTramites = async () => {
     setIsLoadingTramites(true);
@@ -2353,7 +2509,18 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {isMasterUser && (
+                      <button
+                        type="button"
+                        onClick={() => setIsNewDogFormOpen((prev) => !prev)}
+                        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-900/80 border border-emerald-500 text-emerald-200 hover:bg-emerald-800 font-black text-xs transition-all shadow cursor-pointer"
+                        title="Subir manualmente la información y fotografía de un ejemplar a Supabase"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{isNewDogFormOpen ? 'Cerrar Alta Ejemplar' : '+ Subir Ejemplar con Foto'}</span>
+                      </button>
+                    )}
                     {onOpenExcelImporter && isMasterUser && (
                       <button
                         type="button"
@@ -2362,7 +2529,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                         title="Cargar y procesar archivos Excel (.xlsx) exclusivos del Panel Maestro"
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5 text-black" />
-                        <span>📂 Cargar Archivo Excel</span>
+                        <span>Cargar Archivo Excel</span>
                       </button>
                     )}
                     <span className="px-3 py-1.5 rounded-xl bg-black border border-[#D4AF37] text-xs font-mono text-[#FFE885] font-bold">
@@ -2370,6 +2537,342 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     </span>
                   </div>
                 </div>
+
+                {/* FORMULARIO: SUBIR / REGISTRAR NUEVO EJEMPLAR CON FOTO DIRECTO A SUPABASE */}
+                {isMasterUser && isNewDogFormOpen && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!newDogDraft.name.trim()) return;
+                      const isGeno = newDogDraft.tableCategory === 'GENOGRAMA';
+                      const cleanReg = newDogDraft.regNumber.replace(/\*/g, '').trim().toUpperCase();
+                      if (!isGeno && !cleanReg) {
+                        setDogActionMessage('Para registros oficiales ingresa el N° de Registro / Folio, o elige "Base Genograma" si no lleva número.');
+                        return;
+                      }
+                      setIsSavingNewDog(true);
+                      try {
+                        const finalImg = newDogDraft.imageUrl.trim() || getBreedImageByIdOrName(newDogDraft.breed, cleanReg || newDogDraft.name);
+                        const dogObj: DogRecord = {
+                          regNumber: cleanReg,
+                          isGenogramRef: isGeno,
+                          tableCategory: newDogDraft.tableCategory,
+                          sourceTable:
+                            isGeno
+                              ? `Genograma ${newDogDraft.country || 'México'}`
+                              : newDogDraft.tableCategory === 'CAMADA'
+                              ? `Camada ${newDogDraft.country || 'México'}`
+                              : newDogDraft.tableCategory === 'EDICION_ESPECIAL'
+                              ? `Edición Especial ${newDogDraft.country || 'México'}`
+                              : `Registros ${newDogDraft.country || 'México'}`,
+                          name: newDogDraft.name.trim().toUpperCase(),
+                          breed: newDogDraft.breed.trim() || 'American Bully',
+                          variety: newDogDraft.variety.trim() || 'Standard',
+                          gender: newDogDraft.gender,
+                          color: newDogDraft.color.trim() || 'Estándar Oficial',
+                          dob: newDogDraft.dob.trim() || 'SIN FECHA',
+                          microchip: newDogDraft.microchip.trim() || 'SIN MICROCHIP',
+                          owner: newDogDraft.owner.trim() || 'Criadero Oficial INBR',
+                          breeder: newDogDraft.breeder.trim() || newDogDraft.owner.trim() || 'Criadero Oficial INBR',
+                          country: newDogDraft.country.trim() || 'México',
+                          sire: newDogDraft.sire.trim() || 'SIN REGISTRO',
+                          sireReg: newDogDraft.sireReg.trim().toUpperCase() || '—',
+                          dam: newDogDraft.dam.trim() || 'SIN REGISTRO',
+                          damReg: newDogDraft.damReg.trim().toUpperCase() || '—',
+                          dna: newDogDraft.dna.trim().toUpperCase() || 'XXX',
+                          level: newDogDraft.level,
+                          points: 0,
+                          titles: isGeno ? ['REFERENCIA GENOGRAMA'] : ['REGISTRO OFICIAL'],
+                          imageUrl: finalImg,
+                          status: 'ACTIVE_VALIDATED',
+                        };
+                        const res = await addDogsFromExcel([dogObj]);
+                        if (res.supabaseSaved > 0 || res.count > 0) {
+                          setDogActionMessage(`Ejemplar "${dogObj.name}" (${dogObj.regNumber || 'Genograma'}) guardado con su fotografía en Supabase.`);
+                          setSearchQuery(dogObj.regNumber || dogObj.name);
+                          setIsNewDogFormOpen(false);
+                          setNewDogDraft((prev) => ({
+                            ...prev,
+                            regNumber: '',
+                            name: '',
+                            color: '',
+                            dob: '',
+                            microchip: '',
+                            sire: '',
+                            sireReg: '',
+                            dam: '',
+                            damReg: '',
+                            imageUrl: '',
+                          }));
+                          setTimeout(() => setDogActionMessage(null), 5000);
+                        } else {
+                          setDogActionMessage(`No se pudo guardar: ${res.errorMessage || 'Verifica conexión con Supabase.'}`);
+                        }
+                      } finally {
+                        setIsSavingNewDog(false);
+                      }
+                    }}
+                    className="p-5 sm:p-6 rounded-2xl bg-[#12100B] border-2 border-emerald-500/70 shadow-xl space-y-4 animate-fadeIn"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-800">
+                      <div className="flex items-center gap-2">
+                        <Camera className="w-5 h-5 text-emerald-400" />
+                        <h5 className="text-sm sm:text-base font-black text-white font-serif-luxury">
+                          Subir Nuevo Ejemplar con Fotografía Oficial
+                        </h5>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsNewDogFormOpen(false)}
+                        className="text-xs text-neutral-400 hover:text-white cursor-pointer"
+                      >
+                        Cerrar ✕
+                      </button>
+                    </div>
+
+                    {/* Zona de Foto Principal */}
+                    <div className="p-4 rounded-xl bg-black/70 border border-[#D4AF37]/50 flex flex-col sm:flex-row items-center gap-4">
+                      <div className="w-24 h-24 rounded-xl overflow-hidden border-2 border-[#D4AF37] bg-neutral-950 flex items-center justify-center shrink-0">
+                        {newDogDraft.imageUrl ? (
+                          <img src={newDogDraft.imageUrl} alt="Vista previa ejemplar" className="w-full h-full object-cover" />
+                        ) : (
+                          <Camera className="w-8 h-8 text-neutral-600" />
+                        )}
+                      </div>
+                      <div className="flex-1 w-full space-y-2 text-xs">
+                        <div className="font-bold text-[#FFE885]">
+                          Fotografía del Ejemplar (se mostrará al verificar y en el Genograma)
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gold-gradient text-black font-black text-xs cursor-pointer hover:brightness-110 shadow">
+                            {isUploadingNewDogPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
+                            <span>{isUploadingNewDogPhoto ? 'Subiendo foto...' : newDogDraft.imageUrl ? 'Cambiar Foto' : 'Subir Foto desde Dispositivo'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={isUploadingNewDogPhoto}
+                              onChange={async (e) => {
+                                const f = e.target.files?.[0];
+                                if (!f) return;
+                                setIsUploadingNewDogPhoto(true);
+                                try {
+                                  const uploadedUrl = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                                  if (uploadedUrl) {
+                                    setNewDogDraft((prev) => ({ ...prev, imageUrl: uploadedUrl }));
+                                  } else {
+                                    setDogActionMessage('No se pudo subir la fotografía al almacenamiento.');
+                                  }
+                                } finally {
+                                  setIsUploadingNewDogPhoto(false);
+                                }
+                              }}
+                              className="hidden"
+                            />
+                          </label>
+                          {newDogDraft.imageUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setNewDogDraft((prev) => ({ ...prev, imageUrl: '' }))}
+                              className="text-[11px] text-rose-400 hover:underline cursor-pointer"
+                            >
+                              Quitar foto
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          type="url"
+                          value={newDogDraft.imageUrl}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, imageUrl: e.target.value })}
+                          placeholder="O pega URL directa de la foto (https://...)"
+                          className="w-full px-3 py-1.5 rounded-lg bg-[#0B0B0B] border border-neutral-800 text-[11px] font-mono text-neutral-200"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                      <div>
+                        <label className="text-[10px] text-[#FFE885] font-bold block mb-1">Tipo / Tabla:</label>
+                        <select
+                          value={newDogDraft.tableCategory}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, tableCategory: e.target.value as any })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-[#D4AF37]/60 text-white font-bold"
+                        >
+                          <option value="OFICIAL">Registro Oficial INBR</option>
+                          <option value="CAMADA">Camada</option>
+                          <option value="EDICION_ESPECIAL">Edición Especial</option>
+                          <option value="GENOGRAMA">Base Genograma (Sin Folio)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-[#FFE885] font-bold block mb-1">
+                          {newDogDraft.tableCategory === 'GENOGRAMA' ? 'Folio (Opcional en Genograma):' : 'N° de Registro / Folio *:'}
+                        </label>
+                        <input
+                          type="text"
+                          value={newDogDraft.regNumber}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, regNumber: e.target.value.toUpperCase() })}
+                          placeholder="Ej: B10400"
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-[#D4AF37]/60 text-[#FFE885] font-mono font-bold uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-300 font-bold block mb-1">Nombre del Ejemplar *:</label>
+                        <input
+                          type="text"
+                          required
+                          value={newDogDraft.name}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, name: e.target.value })}
+                          placeholder="Nombre completo"
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-300 font-bold block mb-1">Raza:</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.breed}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, breed: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Sexo:</label>
+                        <select
+                          value={newDogDraft.gender}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, gender: e.target.value === 'Hembra' ? 'Hembra' : 'Macho' })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
+                        >
+                          <option value="Macho">Macho</option>
+                          <option value="Hembra">Hembra</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Color:</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.color}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, color: e.target.value })}
+                          placeholder="Ej: Blue Merle Tri"
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Fecha Nacimiento:</label>
+                        <input
+                          type="date"
+                          value={newDogDraft.dob}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, dob: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Microchip ISO:</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.microchip}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, microchip: e.target.value })}
+                          placeholder="15 dígitos o PER-..."
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Propietario:</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.owner}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, owner: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Criador:</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.breeder}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, breeder: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">País:</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.country}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, country: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-[#FFE885] font-bold block mb-1">Nivel / DNA:</label>
+                        <div className="flex gap-1.5">
+                          <select
+                            value={newDogDraft.level}
+                            onChange={(e) => setNewDogDraft({ ...newDogDraft, level: e.target.value as any })}
+                            className="flex-1 px-2 py-2 rounded-lg bg-black border border-[#D4AF37]/60 text-[#FFE885] font-bold"
+                          >
+                            <option value="ORO">ORO</option>
+                            <option value="PLATA">PLATA</option>
+                            <option value="BRONCE">BRONCE</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={newDogDraft.dna}
+                            onChange={(e) => setNewDogDraft({ ...newDogDraft, dna: e.target.value.toUpperCase() })}
+                            placeholder="DNA"
+                            className="w-20 px-2 py-2 rounded-lg bg-black border border-neutral-700 text-white font-mono uppercase"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Padre (Nombre):</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.sire}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, sire: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Folio Padre:</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.sireReg}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, sireReg: e.target.value.toUpperCase() })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white font-mono uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Madre (Nombre):</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.dam}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, dam: e.target.value })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-400 block mb-1">Folio Madre:</label>
+                        <input
+                          type="text"
+                          value={newDogDraft.damReg}
+                          onChange={(e) => setNewDogDraft({ ...newDogDraft, damReg: e.target.value.toUpperCase() })}
+                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white font-mono uppercase"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end gap-2 pt-2">
+                      <button
+                        type="submit"
+                        disabled={isSavingNewDog || isUploadingNewDogPhoto}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gold-gradient text-black font-black text-xs hover:brightness-110 shadow cursor-pointer disabled:opacity-50"
+                      >
+                        {isSavingNewDog ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                        <span>{isSavingNewDog ? 'Guardando en Supabase...' : 'Guardar Ejemplar con Foto'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {/* Search Bar & Cross-Table / Country Filter Controls */}
                 <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
@@ -2536,8 +3039,8 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       <div className="rounded-3xl bg-gradient-to-b from-[#161208] via-[#0E0C07] to-[#050505] border-2 border-[#D4AF37] shadow-[0_0_50px_rgba(212,175,55,0.25)] p-5 sm:p-8 space-y-6 animate-fadeIn">
                         {/* Top Hero Section: Large Photo + Primary Identity */}
                         <div className="flex flex-col lg:flex-row items-center lg:items-start gap-6 sm:gap-8 pb-6 border-b border-[#D4AF37]/35">
-                          {/* Large Specimen Portrait */}
-                          <div className="relative group shrink-0">
+                          {/* Large Specimen Portrait + Quick Photo Upload */}
+                          <div className="relative group shrink-0 flex flex-col items-center gap-2.5">
                             <div className="w-64 sm:w-80 md:w-88 h-72 sm:h-96 rounded-2xl overflow-hidden border-2 border-[#D4AF37] bg-black shadow-[0_12px_40px_rgba(0,0,0,0.9)] relative">
                               <img
                                 src={activeSearchDog.imageUrl}
@@ -2554,6 +3057,46 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 </span>
                               </div>
                             </div>
+                            {isMasterUser && (
+                              <label className="w-full flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1F180D] border border-[#D4AF37]/80 hover:bg-[#2C2213] text-[#FFE885] font-bold text-xs cursor-pointer transition-all shadow">
+                                {isUploadingQuickPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Camera className="w-3.5 h-3.5 text-[#D4AF37]" />}
+                                <span>
+                                  {isUploadingQuickPhoto
+                                    ? 'Subiendo Foto...'
+                                    : hasRealSpecimenPhoto(activeSearchDog.imageUrl)
+                                    ? 'Cambiar Foto del Ejemplar'
+                                    : 'Subir Foto del Ejemplar'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={isUploadingQuickPhoto}
+                                  onChange={async (e) => {
+                                    const f = e.target.files?.[0];
+                                    if (!f) return;
+                                    setIsUploadingQuickPhoto(true);
+                                    try {
+                                      const uploadedUrl = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                                      if (!uploadedUrl) {
+                                        setDogActionMessage('No se pudo subir la foto al servidor.');
+                                        return;
+                                      }
+                                      const targetKey = activeSearchDog.storageKey || activeSearchDog.regNumber;
+                                      const res = await updateDogRecord(targetKey, { imageUrl: uploadedUrl });
+                                      if (res.success) {
+                                        setDogActionMessage(`Fotografía actualizada para ${activeSearchDog.name}. Ya visible en Verificación y Genograma.`);
+                                        setTimeout(() => setDogActionMessage(null), 5000);
+                                      } else {
+                                        setDogActionMessage(`Error guardando foto en base: ${res.error}`);
+                                      }
+                                    } finally {
+                                      setIsUploadingQuickPhoto(false);
+                                    }
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
+                            )}
                           </div>
 
                           {/* Hero Header Details */}
@@ -2651,6 +3194,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                           dam: activeSearchDog.dam || '',
                                           dna: activeSearchDog.dna || 'XXX',
                                           level: activeSearchDog.level || resolveDogLevel(activeSearchDog),
+                                          imageUrl: activeSearchDog.imageUrl || '',
                                         });
                                       }
                                     }}
@@ -2805,11 +3349,59 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                       <option value="BRONCE">BRONCE (Cobrizo)</option>
                                     </select>
                                   </div>
+                                  <div className="sm:col-span-2 p-3 rounded-xl bg-black/70 border border-[#D4AF37]/40 flex flex-col sm:flex-row items-center gap-3">
+                                    <div className="w-16 h-16 rounded-lg overflow-hidden border border-[#D4AF37] bg-neutral-950 shrink-0">
+                                      {editDogDraft.imageUrl ? (
+                                        <img src={editDogDraft.imageUrl} alt="Foto ejemplar" className="w-full h-full object-cover" />
+                                      ) : (
+                                        <div className="w-full h-full flex items-center justify-center text-neutral-600">
+                                          <Camera className="w-5 h-5" />
+                                        </div>
+                                      )}
+                                    </div>
+                                    <div className="flex-1 w-full space-y-1.5">
+                                      <label className="text-[10px] text-[#FFE885] font-bold block">
+                                        Fotografía del Ejemplar (Verificación y Genograma):
+                                      </label>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gold-gradient text-black font-black text-[11px] cursor-pointer hover:brightness-110">
+                                          {isUploadingEditPhoto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
+                                          <span>{isUploadingEditPhoto ? 'Subiendo...' : 'Subir Nueva Foto'}</span>
+                                          <input
+                                            type="file"
+                                            accept="image/*"
+                                            disabled={isUploadingEditPhoto}
+                                            onChange={async (e) => {
+                                              const f = e.target.files?.[0];
+                                              if (!f) return;
+                                              setIsUploadingEditPhoto(true);
+                                              try {
+                                                const url = await uploadTramiteAttachment(f, SUPABASE_BUCKETS.FOTOS_REGISTROS);
+                                                if (url) {
+                                                  setEditDogDraft((prev) => ({ ...prev, imageUrl: url }));
+                                                }
+                                              } finally {
+                                                setIsUploadingEditPhoto(false);
+                                              }
+                                            }}
+                                            className="hidden"
+                                          />
+                                        </label>
+                                        <input
+                                          type="url"
+                                          value={editDogDraft.imageUrl}
+                                          onChange={(e) => setEditDogDraft({ ...editDogDraft, imageUrl: e.target.value })}
+                                          placeholder="URL de foto..."
+                                          className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg bg-black border border-neutral-700 text-[11px] font-mono text-white"
+                                        />
+                                      </div>
+                                    </div>
+                                  </div>
                                 </div>
                                 <div className="flex justify-end gap-2 pt-2">
                                   <button
                                     type="button"
-                                    disabled={isSavingDogEdit}
+                                    disabled={isSavingDogEdit || isUploadingEditPhoto}
                                     onClick={async () => {
                                       setIsSavingDogEdit(true);
                                       const targetKey = activeSearchDog.storageKey || activeSearchDog.regNumber;
@@ -2825,18 +3417,19 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                         dam: editDogDraft.dam,
                                         dna: editDogDraft.dna || 'XXX',
                                         level: editDogDraft.level || undefined,
+                                        imageUrl: editDogDraft.imageUrl.trim() || undefined,
                                       };
                                       const res = await updateDogRecord(targetKey, payload);
                                       setIsSavingDogEdit(false);
                                       if (res.success) {
-                                        setDogActionMessage(`¡Cambios guardados en Supabase para ${activeSearchDog.regNumber || activeSearchDog.name}!`);
+                                        setDogActionMessage(`¡Cambios y foto guardados en Supabase para ${activeSearchDog.regNumber || activeSearchDog.name}!`);
                                         setEditingDogReg(null);
                                         setTimeout(() => setDogActionMessage(null), 4000);
                                       } else {
                                         setDogActionMessage(`Error al guardar: ${res.error}`);
                                       }
                                     }}
-                                    className="px-4 py-2 rounded-xl bg-gold-gradient text-black font-black text-xs cursor-pointer"
+                                    className="px-4 py-2 rounded-xl bg-gold-gradient text-black font-black text-xs cursor-pointer disabled:opacity-50"
                                   >
                                     {isSavingDogEdit ? 'Guardando...' : 'Guardar Corrección en Supabase'}
                                   </button>
@@ -6052,6 +6645,12 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       const attachmentEntries = Object.entries(item.attachments || {}).filter(
                         ([, val]) => Boolean(val)
                       );
+                      const tramiteDogPhoto =
+                        item.attachments?.fotoEjemplar ||
+                        item.attachments?.fotoFrontal ||
+                        item.attachments?.fotoLateral ||
+                        item.formPayload?.dogPhotoUrl ||
+                        '';
 
                       return (
                         <div
@@ -6059,60 +6658,114 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                           className="p-5 rounded-2xl bg-black/80 border border-neutral-800 hover:border-[#D4AF37]/60 transition-all shadow-md space-y-4"
                         >
                           <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
-                            <div className="space-y-1.5">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="px-2.5 py-0.5 rounded-full bg-[#2A2012] border border-[#D4AF37]/60 text-[10px] font-mono font-black text-[#FFE885]">
-                                  {item.trackingFolio}
-                                </span>
-                                <span className="px-2.5 py-0.5 rounded-full bg-neutral-900 border border-neutral-700 text-[10px] font-mono font-bold text-white uppercase">
-                                  {typeLabelMap[item.procedureType] || item.procedureType}
-                                </span>
-                                <span
-                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
-                                    item.status === 'APROBADO'
-                                      ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
-                                      : item.status === 'EN_REVISION'
-                                        ? 'bg-amber-950 text-amber-300 border-amber-700'
-                                        : item.status === 'RECHAZADO'
-                                          ? 'bg-rose-950 text-rose-300 border-rose-700'
-                                          : 'bg-sky-950 text-sky-300 border-sky-700'
-                                  }`}
+                            <div className="flex items-start gap-3.5 min-w-0">
+                              {tramiteDogPhoto && item.procedureType !== 'litter' && (
+                                <a
+                                  href={tramiteDogPhoto}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Ver foto oficial del ejemplar"
+                                  className="shrink-0"
                                 >
-                                  {item.status}
-                                </span>
-                                <span
-                                  className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
-                                    item.emailSent
-                                      ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700'
-                                      : 'bg-amber-950/70 text-amber-300 border-amber-700'
-                                  }`}
-                                >
-                                  {item.emailSent ? 'Correo enviado' : 'Pendiente correo'}
-                                </span>
-                              </div>
-                              <h5 className="text-base font-bold text-white">
-                                {item.dogName || 'Ejemplar sin nombre'}{' '}
-                                {item.regNumber ? (
-                                  <span className="text-xs font-mono text-[#D4AF37]">({item.regNumber})</span>
-                                ) : null}
-                              </h5>
-                              <p className="text-xs text-neutral-300">
-                                Solicitante: <strong className="text-white">{item.applicantName}</strong>
-                                {item.applicantPhone ? ` • Tel: ${item.applicantPhone}` : ''}
-                                {item.applicantEmail ? ` • Email: ${item.applicantEmail}` : ''}
-                              </p>
-                              <p className="text-[11px] font-mono text-neutral-500">
-                                Recibido: {new Date(item.createdAt).toLocaleString()}
-                              </p>
-                              {item.emailError && !item.emailSent && (
-                                <p className="text-[10px] font-mono text-amber-300/90">
-                                  Detalle correo: {item.emailError}
-                                </p>
+                                  <img
+                                    src={tramiteDogPhoto}
+                                    alt={item.dogName || 'Foto ejemplar'}
+                                    className="w-16 h-16 rounded-xl object-cover border-2 border-[#D4AF37] shadow-md hover:brightness-110 transition-all"
+                                  />
+                                </a>
                               )}
+                              <div className="space-y-1.5 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="px-2.5 py-0.5 rounded-full bg-[#2A2012] border border-[#D4AF37]/60 text-[10px] font-mono font-black text-[#FFE885]">
+                                    {item.trackingFolio}
+                                  </span>
+                                  <span className="px-2.5 py-0.5 rounded-full bg-neutral-900 border border-neutral-700 text-[10px] font-mono font-bold text-white uppercase">
+                                    {typeLabelMap[item.procedureType] || item.procedureType}
+                                  </span>
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                                      item.status === 'APROBADO'
+                                        ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                                        : item.status === 'EN_REVISION'
+                                          ? 'bg-amber-950 text-amber-300 border-amber-700'
+                                          : item.status === 'RECHAZADO'
+                                            ? 'bg-rose-950 text-rose-300 border-rose-700'
+                                            : 'bg-sky-950 text-sky-300 border-sky-700'
+                                    }`}
+                                  >
+                                    {item.status}
+                                  </span>
+                                  <span
+                                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                                      item.emailSent
+                                        ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700'
+                                        : 'bg-amber-950/70 text-amber-300 border-amber-700'
+                                    }`}
+                                  >
+                                    {item.emailSent ? 'Correo enviado' : 'Pendiente correo'}
+                                  </span>
+                                </div>
+                                <h5 className="text-base font-bold text-white">
+                                  {item.dogName || 'Ejemplar sin nombre'}{' '}
+                                  {item.regNumber ? (
+                                    <span className="text-xs font-mono text-[#D4AF37]">({item.regNumber})</span>
+                                  ) : null}
+                                </h5>
+                                <p className="text-xs text-neutral-300">
+                                  Solicitante: <strong className="text-white">{item.applicantName}</strong>
+                                  {item.applicantPhone ? ` • Tel: ${item.applicantPhone}` : ''}
+                                  {item.applicantEmail ? ` • Email: ${item.applicantEmail}` : ''}
+                                </p>
+                                <p className="text-[11px] font-mono text-neutral-500">
+                                  Recibido: {new Date(item.createdAt).toLocaleString()}
+                                </p>
+                                {item.emailError && !item.emailSent && (
+                                  <p className="text-[10px] font-mono text-amber-300/90">
+                                    Detalle correo: {item.emailError}
+                                  </p>
+                                )}
+                              </div>
                             </div>
 
-                            {/* Acciones de estado y reenvío por correo */}
+                            {/* Acciones de estado, alta con foto y reenvío por correo */}
                             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {item.procedureType !== 'litter' && item.procedureType !== 'owner_change' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const fp = item.formPayload || {};
+                                    setNewDogDraft({
+                                      regNumber: String(fp.regNumber || item.regNumber || '').trim(),
+                                      tableCategory: 'OFICIAL',
+                                      name: String(fp.dogName || item.dogName || '').trim(),
+                                      breed: String(fp.breed || 'American Bully').trim(),
+                                      variety: String(fp.variety || 'Standard').trim(),
+                                      gender: fp.gender === 'Hembra' ? 'Hembra' : 'Macho',
+                                      color: String(fp.color || '').trim(),
+                                      dob: String(fp.dob || '').trim(),
+                                      microchip: String(fp.microchip || '').trim(),
+                                      owner: String(fp.owner || item.applicantName || '').trim(),
+                                      breeder: String(fp.breeder || '').trim(),
+                                      country: String(fp.country || 'México').trim(),
+                                      sire: String(fp.sire || '').trim(),
+                                      sireReg: String(fp.sireReg || '').trim(),
+                                      dam: String(fp.dam || '').trim(),
+                                      damReg: String(fp.damReg || '').trim(),
+                                      dna: String(fp.dna || 'XXX').trim(),
+                                      level: 'ORO',
+                                      imageUrl: tramiteDogPhoto,
+                                    });
+                                    setDogActionMessage(null);
+                                    setIsNewDogFormOpen(true);
+                                    setActiveTab('search');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11px] font-black bg-gold-gradient text-black hover:brightness-110 shadow transition-all cursor-pointer"
+                                  title="Pasar los datos y la foto de este trámite directo al alta en la Base de Datos"
+                                >
+                                  <Plus className="w-3 h-3" />
+                                  <span>Dar de Alta con Foto</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={resendingTramiteFolio === item.trackingFolio}
@@ -6150,6 +6803,84 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               ))}
                             </div>
                           </div>
+
+                          {/* Galería Anti-Fraude y Acciones para Camadas */}
+                          {item.procedureType === 'litter' && Array.isArray(item.formPayload?.puppies) && item.formPayload.puppies.length > 0 && (
+                            <div className="p-3.5 rounded-xl bg-[#110F0A] border border-[#D4AF37]/40 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xs font-mono font-bold text-[#FFE885] uppercase">
+                                  Cachorros Registrados ({item.formPayload.puppies.length}) · Control Anti-Fraude
+                                </span>
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={downloadingLitterFolio === item.trackingFolio}
+                                    onClick={() => handleDownloadTramiteLitterPdf(item)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1E190E] border border-[#D4AF37] text-[11px] font-bold text-[#FFE885] hover:bg-[#2A2214] cursor-pointer disabled:opacity-50"
+                                  >
+                                    {downloadingLitterFolio === item.trackingFolio ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Download className="w-3.5 h-3.5 text-[#D4AF37]" />
+                                    )}
+                                    <span>Imprimir Acta Camada PDF</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenTramitePermanenteBatch(item)}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gold-gradient text-black text-[11px] font-black hover:brightness-110 shadow cursor-pointer"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                    <span>Emitir Aplicaciones Permanente ({item.formPayload.puppies.length})</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                                {item.formPayload.puppies.map((pup: any, pIdx: number) => {
+                                  const pupPhoto = pup?.photoUrl || item.attachments?.[`puppyPhoto_${pIdx}`];
+                                  return (
+                                    <div
+                                      key={pIdx}
+                                      className="p-2.5 rounded-lg bg-black/80 border border-neutral-800 flex items-center gap-2.5 text-xs"
+                                    >
+                                      {pupPhoto ? (
+                                        <a href={pupPhoto} target="_blank" rel="noopener noreferrer" className="shrink-0">
+                                          <img
+                                            src={pupPhoto}
+                                            alt={`Cachorro ${pIdx + 1}`}
+                                            className="w-12 h-12 rounded-md object-cover border border-[#D4AF37]"
+                                          />
+                                        </a>
+                                      ) : (
+                                        <div className="w-12 h-12 rounded-md bg-neutral-900 border border-neutral-700 flex items-center justify-center text-[10px] font-mono text-neutral-500 shrink-0">
+                                          #{pIdx + 1}
+                                        </div>
+                                      )}
+                                      <div className="min-w-0">
+                                        <div className="font-bold text-[#FFE885] truncate">
+                                          #{pIdx + 1} · {pup?.gender || 'Macho'} {pup?.puppyRegNumber ? `(${pup.puppyRegNumber})` : ''}
+                                        </div>
+                                        {pup?.name && (
+                                          <div className="text-[11px] text-white truncate">{pup.name}</div>
+                                        )}
+                                        <div className="text-[11px] text-neutral-300 truncate">
+                                          Color: {pup?.color || 'N/D'}
+                                        </div>
+                                        {pup?.microchip && (
+                                          <div className="text-[10px] font-mono text-neutral-400 truncate">
+                                            Chip: {pup.microchip}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
 
                           {/* Datos capturados */}
                           {item.formPayload && (
@@ -6688,6 +7419,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
         <X className="w-4 h-4 text-black" />
         <span>← Salir / Volver a la Web</span>
       </button>
+
+      {/* Modal Lote de Aplicaciones para el Permanente (1 por cachorro) desde Bandeja Admin */}
+      <LitterPermanenteBatchModal
+        isOpen={isAdminPermBatchOpen}
+        onClose={() => setIsAdminPermBatchOpen(false)}
+        litter={adminPermBatchContext}
+      />
     </div>
   </div>
   );

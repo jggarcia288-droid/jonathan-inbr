@@ -834,6 +834,30 @@ export async function submitOnlineTramite(payload: {
       }
     }
 
+    const finalFormPayload = { ...payload.formPayload };
+    const dogPhotoUrl =
+      uploadedAttachments.fotoEjemplar ||
+      uploadedAttachments.fotoFrontal ||
+      uploadedAttachments.fotoLateral ||
+      finalFormPayload.dogPhotoUrl;
+    if (dogPhotoUrl) {
+      finalFormPayload.dogPhotoUrl = dogPhotoUrl;
+    }
+    if (Array.isArray(finalFormPayload.puppies)) {
+      finalFormPayload.puppies = finalFormPayload.puppies.map((pup: any, idx: number) => {
+        const uploadedUrl = uploadedAttachments[`puppyPhoto_${idx}`];
+        const cleanPup = { ...(pup || {}) };
+        delete cleanPup.photoFile;
+        if (typeof cleanPup.photoPreviewUrl === 'string' && cleanPup.photoPreviewUrl.startsWith('blob:')) {
+          delete cleanPup.photoPreviewUrl;
+        }
+        if (uploadedUrl) {
+          cleanPup.photoUrl = uploadedUrl;
+        }
+        return cleanPup;
+      });
+    }
+
     const res = await fetch('/api/tramites/submit', {
       method: 'POST',
       cache: 'no-store',
@@ -845,7 +869,7 @@ export async function submitOnlineTramite(payload: {
         applicantPhone: payload.applicantPhone,
         dogName: payload.dogName,
         regNumber: payload.regNumber || '',
-        formPayload: payload.formPayload,
+        formPayload: finalFormPayload,
         attachments: uploadedAttachments,
       }),
     });

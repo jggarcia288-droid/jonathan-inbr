@@ -49,15 +49,33 @@ Instrucciones de respuesta:
 - Responde principalmente en español, adaptándote si el usuario pregunta en inglés u otro idioma.
 `;
 
-const SUPABASE_URL = 
-  process.env.VITE_SUPABASE_URL || 
-  process.env.SUPABASE_URL || 
-  'https://glyqawudervvqnxbdybp.supabase.co';
+const SUPABASE_URL = (
+  process.env.VITE_SUPABASE_URL ||
+  process.env.SUPABASE_URL ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL ||
+  'https://glyqawudervvqnxbdybp.supabase.co'
+).trim();
 
-const SUPABASE_SERVICE_ROLE_KEY = 
-  process.env.SUPABASE_SERVICE_ROLE_KEY;
+const SUPABASE_ADMIN_KEY = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  process.env.VITE_SUPABASE_ANON_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+  ''
+).trim();
 
-const supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
+const supabaseAdmin =
+  SUPABASE_URL && SUPABASE_ADMIN_KEY
+    ? createClient(SUPABASE_URL, SUPABASE_ADMIN_KEY, {
+        auth: { persistSession: false },
+      })
+    : null;
+
+if (!supabaseAdmin) {
+  console.warn(
+    '[INBR Server] Advertencia: SUPABASE_SERVICE_ROLE_KEY no está configurada. El servidor iniciará, pero las rutas administrativas de Supabase devolverán 503 hasta configurarla.'
+  );
+}
 
 function escapeHtml(val: unknown): string {
   return String(val ?? '')
@@ -88,6 +106,10 @@ async function resolveInbrNotificationRecipients(): Promise<string[]> {
   const envEmail = (process.env.INBR_NOTIFICATION_EMAIL || '').trim();
   if (envEmail && envEmail.includes('@')) {
     recipients.add(envEmail);
+  }
+
+  if (!supabaseAdmin) {
+    return Array.from(recipients);
   }
 
   try {
@@ -272,12 +294,42 @@ function formatTramiteEmailPayload(entry: {
   const payloadEntries = Object.entries(entry.formPayload || {});
   for (const [key, val] of payloadEntries) {
     if (key === 'puppies' && Array.isArray(val)) {
-      const puppiesSummary = val
-        .map((p: any, idx: number) => `#${idx + 1}: ${p?.gender || ''} - ${p?.color || ''}`)
-        .join(' | ');
-      textLines.push(`Cachorros (${val.length}): ${puppiesSummary}`);
+      const puppiesText = val
+        .map((p: any, idx: number) => {
+          const parts = [
+            `#${idx + 1}`,
+            p?.puppyRegNumber ? `[${p.puppyRegNumber}]` : '',
+            p?.name ? p.name : '',
+            p?.gender || '',
+            p?.color ? `Color: ${p.color}` : '',
+            p?.microchip ? `Chip: ${p.microchip}` : '',
+            p?.photoUrl ? `Foto: ${p.photoUrl}` : '',
+          ].filter(Boolean);
+          return parts.join(' | ');
+        })
+        .join('\n  ');
+      textLines.push(`Cachorros (${val.length}):\n  ${puppiesText}`);
+
+      const puppyCardsHtml = val
+        .map((p: any, idx: number) => {
+          const safePhoto = safeHttpUrl(p?.photoUrl || '');
+          return `<div style="display:inline-block;vertical-align:top;width:210px;margin:4px;padding:8px;background:#14120c;border:1px solid #443a1f;border-radius:8px;font-size:11px;">
+            <div style="color:#FFE885;font-weight:bold;">Cachorro #${idx + 1}${p?.puppyRegNumber ? ` (${escapeHtml(p.puppyRegNumber)})` : ''}</div>
+            ${p?.name ? `<div style="color:#ffffff;font-weight:bold;">${escapeHtml(p.name)}</div>` : ''}
+            <div style="color:#cccccc;">Sexo: <strong>${escapeHtml(p?.gender || 'N/D')}</strong></div>
+            <div style="color:#cccccc;">Color/Marcas: <strong>${escapeHtml(p?.color || 'N/D')}</strong></div>
+            ${p?.microchip ? `<div style="color:#aaaaaa;font-family:monospace;">Chip: ${escapeHtml(p.microchip)}</div>` : ''}
+            ${
+              safePhoto
+                ? `<div style="margin-top:6px;"><a href="${escapeHtml(safePhoto)}" target="_blank" rel="noopener noreferrer"><img src="${escapeHtml(safePhoto)}" alt="Cachorro ${idx + 1}" style="width:100%;height:110px;object-fit:cover;border-radius:6px;border:1px solid #D4AF37;" /></a></div>`
+                : '<div style="color:#888;margin-top:4px;font-style:italic;">Sin foto individual</div>'
+            }
+          </div>`;
+        })
+        .join('');
+
       htmlRows.push(
-        `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#d4af37;">Cachorros (${val.length})</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${escapeHtml(puppiesSummary)}</td></tr>`
+        `<tr><td style="padding:6px 10px;border-bottom:1px solid #262626;color:#d4af37;vertical-align:top;">Cachorros (${val.length})</td><td style="padding:6px 10px;border-bottom:1px solid #262626;">${puppyCardsHtml}</td></tr>`
       );
     } else if (key === 'pedigree4G' && val && typeof val === 'object') {
       const pedEntries = Object.entries(val)
@@ -304,6 +356,7 @@ function formatTramiteEmailPayload(entry: {
     comprobantePago: 'Foto del Depósito / Comprobante de Pago',
     certificadoPrevio: 'Foto del Certificado Previo',
     certificadoEndosado: 'Foto del Certificado Endosado / Cesión',
+    fotoEjemplar: 'Foto Oficial del Ejemplar',
     fotoLateral: 'Foto Lateral del Ejemplar',
     fotoFrontal: 'Foto Frontal del Ejemplar',
     fotoPosterior: 'Foto Posterior del Ejemplar',
@@ -314,7 +367,10 @@ function formatTramiteEmailPayload(entry: {
   for (const [k, rawUrl] of Object.entries(entry.attachments || {})) {
     const safeUrl = safeHttpUrl(rawUrl);
     if (safeUrl) {
-      const friendlyLabel = attachmentLabelMap[k] || k;
+      const pupMatch = /^puppyPhoto_(\d+)$/.exec(k);
+      const friendlyLabel = pupMatch
+        ? `Foto Anti-Fraude Cachorro #${Number(pupMatch[1]) + 1}`
+        : attachmentLabelMap[k] || k;
       const looksLikeImage = /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(safeUrl) || k !== 'videoCamadaEnVivo';
       textLines.push(`${friendlyLabel}: ${safeUrl}`);
       htmlAttachmentItems.push(
@@ -370,22 +426,37 @@ async function startServer() {
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-  // Initialize Google GenAI client according to @google/genai guidelines
-  const ai = new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  // Initialize Google GenAI client lazily only when GEMINI_API_KEY is present
+  const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const ai = geminiApiKey
+    ? new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      })
+    : null;
+
+  const ensureSupabaseAdmin = (res: express.Response) => {
+    if (!supabaseAdmin) {
+      res.status(503).json({
+        success: false,
+        error: 'Falta configurar SUPABASE_SERVICE_ROLE_KEY en las variables de entorno del servidor.',
+      });
+      return null;
+    }
+    return supabaseAdmin;
+  };
 
   // Healthcheck endpoint
   app.get('/api/health', (_req, res) => {
     res.json({
       status: 'ok',
-      hasApiKey: !!process.env.GEMINI_API_KEY,
-      supabaseConfigured: true,
+      hasApiKey: Boolean(geminiApiKey),
+      supabaseConfigured: Boolean(supabaseAdmin),
+      hasServiceRoleKey: Boolean((process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()),
       timestamp: new Date().toISOString(),
     });
   });
@@ -393,6 +464,9 @@ async function startServer() {
   // Storage Upload endpoint (bypasses browser Storage RLS using service_role key)
   app.post('/api/storage/upload', async (req, res) => {
     try {
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
+
       const { imageBase64, filename, bucket = 'fotos-registros', contentType = 'image/jpeg' } = req.body;
 
       if (!imageBase64 || typeof imageBase64 !== 'string') {
@@ -409,7 +483,7 @@ async function startServer() {
       const ext = rawExt.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8) || 'jpg';
       const storagePath = `cms_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
 
-      const { data, error } = await supabaseAdmin.storage
+      const { data, error } = await client.storage
         .from(safeBucket)
         .upload(storagePath, buffer, {
           contentType: typeof contentType === 'string' ? contentType : 'application/octet-stream',
@@ -423,7 +497,7 @@ async function startServer() {
         return;
       }
 
-      const { data: publicUrlData } = supabaseAdmin.storage
+      const { data: publicUrlData } = client.storage
         .from(safeBucket)
         .getPublicUrl(data.path);
 
@@ -442,6 +516,8 @@ async function startServer() {
   app.post('/api/registry/batch-upsert', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
       const { records } = req.body;
       if (!Array.isArray(records) || records.length === 0) {
         res.status(400).json({ success: false, savedCount: 0, errorMessage: 'Se requiere un arreglo válido de registros.' });
@@ -450,24 +526,29 @@ async function startServer() {
 
       const sanitizedRaw = records
         .filter((r: any) => r && typeof r.numero_registro === 'string' && r.numero_registro.trim().length > 0)
-        .map((r: any) => ({
-          numero_registro: String(r.numero_registro).replace(/\*/g, '').trim().toUpperCase(),
-          nombre: String(r.nombre || `EJEMPLAR ${r.numero_registro}`).trim().toUpperCase(),
-          raza: String(r.raza || 'SIN ESPECIFICAR').trim(),
-          sexo: String(r.sexo || 'MACHO').toUpperCase().includes('HEMBRA') ? 'HEMBRA' : 'MACHO',
-          color: r.color ? String(r.color).trim() : '',
-          fecha_nac: typeof r.fecha_nac === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.fecha_nac.trim())
-            ? r.fecha_nac.trim()
-            : null,
-          chip: r.chip ? String(r.chip).trim() : null,
-          id_padre: r.id_padre ? String(r.id_padre).trim() : null,
-          id_madre: r.id_madre ? String(r.id_madre).trim() : null,
-          propietario_nombre: r.propietario_nombre ? String(r.propietario_nombre).trim() : null,
-          fotos: Array.isArray(r.fotos) ? r.fotos : null,
-          estado: r.estado || 'APROBADO',
-          tipo_registro: r.tipo_registro === 'GENOGRAMA_REF' ? 'GENOGRAMA_REF' : (r.tipo_registro || 'EXCEL_IMPORT'),
-          paquete_vendido: r.paquete_vendido ? String(r.paquete_vendido) : null,
-        }));
+        .map((r: any) => {
+          const baseRow: Record<string, any> = {
+            numero_registro: String(r.numero_registro).replace(/\*/g, '').trim().toUpperCase(),
+            nombre: String(r.nombre || `EJEMPLAR ${r.numero_registro}`).trim().toUpperCase(),
+            raza: String(r.raza || 'SIN ESPECIFICAR').trim(),
+            sexo: String(r.sexo || 'MACHO').toUpperCase().includes('HEMBRA') ? 'HEMBRA' : 'MACHO',
+            color: r.color ? String(r.color).trim() : '',
+            fecha_nac: typeof r.fecha_nac === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.fecha_nac.trim())
+              ? r.fecha_nac.trim()
+              : null,
+            chip: r.chip ? String(r.chip).trim() : null,
+            id_padre: r.id_padre ? String(r.id_padre).trim() : null,
+            id_madre: r.id_madre ? String(r.id_madre).trim() : null,
+            propietario_nombre: r.propietario_nombre ? String(r.propietario_nombre).trim() : null,
+            estado: r.estado || 'APROBADO',
+            tipo_registro: r.tipo_registro === 'GENOGRAMA_REF' ? 'GENOGRAMA_REF' : (r.tipo_registro || 'EXCEL_IMPORT'),
+            paquete_vendido: r.paquete_vendido ? String(r.paquete_vendido) : null,
+          };
+          if (Array.isArray(r.fotos) && r.fotos.length > 0) {
+            baseRow.fotos = r.fotos.filter((u: any) => typeof u === 'string' && u.trim().length > 0);
+          }
+          return baseRow;
+        });
 
       const sanitizedMap = new Map<string, (typeof sanitizedRaw)[number]>();
       for (const row of sanitizedRaw) {
@@ -481,7 +562,7 @@ async function startServer() {
 
       for (let i = 0; i < sanitized.length; i += chunkSize) {
         const chunk = sanitized.slice(i, i + chunkSize);
-        const { error } = await supabaseAdmin
+        const { error } = await client
           .from('perros')
           .upsert(chunk, { onConflict: 'numero_registro' });
 
@@ -490,7 +571,7 @@ async function startServer() {
         } else {
           if (!firstError) firstError = error.message;
           for (const singleRow of chunk) {
-            const { error: singleErr } = await supabaseAdmin
+            const { error: singleErr } = await client
               .from('perros')
               .upsert([singleRow], { onConflict: 'numero_registro' });
             if (!singleErr) {
@@ -502,7 +583,7 @@ async function startServer() {
         }
       }
 
-      const { count } = await supabaseAdmin
+      const { count } = await client
         .from('perros')
         .select('numero_registro', { count: 'exact', head: true })
         .neq('tipo_registro', 'GENOGRAMA_REF')
@@ -520,11 +601,48 @@ async function startServer() {
     }
   });
 
+  app.post('/api/registry/update-dog', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
+      const { targetReg, dbPatch } = req.body || {};
+      const cleanTarget = String(targetReg || '').replace(/\*/g, '').trim().toUpperCase();
+      if (!cleanTarget || !dbPatch || typeof dbPatch !== 'object') {
+        res.status(400).json({ success: false, error: 'Se requiere targetReg y dbPatch.' });
+        return;
+      }
+
+      const { data: updatedRows, error } = await client
+        .from('perros')
+        .update(dbPatch)
+        .in('numero_registro', [cleanTarget, `*${cleanTarget}*`])
+        .select('numero_registro');
+
+      if (error) {
+        res.status(500).json({ success: false, error: error.message });
+        return;
+      }
+
+      if (!updatedRows || updatedRows.length === 0) {
+        res.json({ success: true, notInDbYet: true });
+        return;
+      }
+
+      res.json({ success: true, updatedCount: updatedRows.length });
+    } catch (err: any) {
+      console.error('[Server Registry] Excepción en update-dog:', err);
+      res.status(500).json({ success: false, error: err?.message || 'Error actualizando ejemplar' });
+    }
+  });
+
   // Cleanup legacy auto-generated INBR-TMP-* and INBR-EXCEL-* ghost rows without touching real folios
   app.post('/api/registry/cleanup-temp-folios', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
-      const { data: deletedRows, error } = await supabaseAdmin
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
+      const { data: deletedRows, error } = await client
         .from('perros')
         .delete()
         .or('numero_registro.ilike.INBR-TMP-%,numero_registro.ilike.INBR-EXCEL-%')
@@ -549,7 +667,9 @@ async function startServer() {
   app.get('/api/tramites/list', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
-      const { data, error } = await supabaseAdmin
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
+      const { data, error } = await client
         .from('site_settings')
         .select('value')
         .eq('key', 'online_tramites_inbox')
@@ -572,6 +692,8 @@ async function startServer() {
   app.post('/api/tramites/submit', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
       const { procedureType, applicantName, applicantEmail, applicantPhone, dogName, regNumber, formPayload, attachments } = req.body || {};
       const allowedTypes = new Set(['f1', 'permanent', 'homologation', 'litter', 'owner_change']);
       if (!procedureType || !allowedTypes.has(procedureType)) {
@@ -599,7 +721,7 @@ async function startServer() {
       };
 
       // 1. Read and append into online_tramites_inbox in site_settings (guaranteed storage for all 5 types + attachments)
-      const { data: existingRow } = await supabaseAdmin
+      const { data: existingRow } = await client
         .from('site_settings')
         .select('value')
         .eq('key', 'online_tramites_inbox')
@@ -614,7 +736,7 @@ async function startServer() {
       }
 
       const nextList = [entry, ...currentList].slice(0, 500);
-      const { error: settingsErr } = await supabaseAdmin
+      const { error: settingsErr } = await client
         .from('site_settings')
         .upsert({ key: 'online_tramites_inbox', value: nextList }, { onConflict: 'key' });
 
@@ -628,7 +750,7 @@ async function startServer() {
       try {
         if (procedureType === 'f1' || procedureType === 'permanent' || procedureType === 'homologation') {
           const p = entry.formPayload || {};
-          await supabaseAdmin.from('individual_registrations').insert({
+          await client.from('individual_registrations').insert({
             nombre_ejemplar: entry.dogName || p.dogName || 'SIN NOMBRE',
             raza: p.breed || 'American Bully',
             sexo: p.gender || 'Macho',
@@ -650,7 +772,7 @@ async function startServer() {
           });
         } else if (procedureType === 'litter') {
           const p = entry.formPayload || {};
-          await supabaseAdmin.from('litter_applications').insert({
+          await client.from('litter_applications').insert({
             raza_camada: p.breed || 'American Bully',
             fecha_nacimiento_camada: p.birthDate || null,
             total_machos: Number(p.totalMales) || 0,
@@ -677,7 +799,7 @@ async function startServer() {
           litter: 'Registro de Camada',
           owner_change: 'Cambio de Propietario',
         };
-        await supabaseAdmin.from('notifications').insert({
+        await client.from('notifications').insert({
           mensaje: `Nuevo trámite en línea (${typeLabelMap[procedureType]}): ${entry.dogName || entry.regNumber || entry.applicantName} • Folio ${trackingFolio}`,
           leida: false,
         });
@@ -703,7 +825,7 @@ async function startServer() {
         const updatedInbox = nextList.map((it: any) =>
           it.trackingFolio === trackingFolio ? entryWithEmailStatus : it
         );
-        await supabaseAdmin
+        await client
           .from('site_settings')
           .upsert({ key: 'online_tramites_inbox', value: updatedInbox }, { onConflict: 'key' });
       } catch {}
@@ -774,13 +896,15 @@ async function startServer() {
   app.post('/api/tramites/resend-email', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
       const { trackingFolio } = req.body || {};
       if (!trackingFolio || typeof trackingFolio !== 'string') {
         res.status(400).json({ success: false, error: 'Se requiere el folio de seguimiento.' });
         return;
       }
 
-      const { data: existingRow } = await supabaseAdmin
+      const { data: existingRow } = await client
         .from('site_settings')
         .select('value')
         .eq('key', 'online_tramites_inbox')
@@ -815,7 +939,7 @@ async function startServer() {
           : it
       );
 
-      await supabaseAdmin
+      await client
         .from('site_settings')
         .upsert({ key: 'online_tramites_inbox', value: updated }, { onConflict: 'key' });
 
@@ -845,12 +969,14 @@ async function startServer() {
         return;
       }
 
-      try {
-        await supabaseAdmin.from('notifications').insert({
-          mensaje: `Mensaje de contacto (${cleanName}): ${cleanSubject || 'Consulta General'}`,
-          leida: false,
-        });
-      } catch {}
+      if (supabaseAdmin) {
+        try {
+          await supabaseAdmin.from('notifications').insert({
+            mensaje: `Mensaje de contacto (${cleanName}): ${cleanSubject || 'Consulta General'}`,
+            leida: false,
+          });
+        } catch {}
+      }
 
       const textBody = [
         'NUEVO MENSAJE DE CONTACTO INBR',
@@ -899,6 +1025,8 @@ async function startServer() {
   app.post('/api/tramites/status', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
       const { trackingFolio, status, adminNotes } = req.body || {};
       const allowedStatus = new Set(['RECIBIDO', 'EN_REVISION', 'APROBADO', 'RECHAZADO']);
       if (!trackingFolio || !allowedStatus.has(status)) {
@@ -906,7 +1034,7 @@ async function startServer() {
         return;
       }
 
-      const { data: existingRow } = await supabaseAdmin
+      const { data: existingRow } = await client
         .from('site_settings')
         .select('value')
         .eq('key', 'online_tramites_inbox')
@@ -928,7 +1056,7 @@ async function startServer() {
           : item
       );
 
-      const { error } = await supabaseAdmin
+      const { error } = await client
         .from('site_settings')
         .upsert({ key: 'online_tramites_inbox', value: updated }, { onConflict: 'key' });
 
@@ -946,7 +1074,7 @@ async function startServer() {
   // Helper: offload any heavy base64 data:image strings into Supabase Storage so cms_config stays fast & small on mobile
   const offloadInlineImages = async (node: any): Promise<any> => {
     if (typeof node === 'string') {
-      if (node.startsWith('data:image/') && node.length > 12000) {
+      if (supabaseAdmin && node.startsWith('data:image/') && node.length > 12000) {
         try {
           const mimeMatch = node.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/);
           const contentType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
@@ -988,6 +1116,8 @@ async function startServer() {
   app.post('/api/cms/save', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
       const { config } = req.body;
       if (!config) {
         res.status(400).json({ error: 'config es requerido' });
@@ -1001,7 +1131,7 @@ async function startServer() {
       };
 
       // 1. Upsert into site_settings (native JSONB table)
-      const { error: settingsErr } = await supabaseAdmin
+      const { error: settingsErr } = await client
         .from('site_settings')
         .upsert(
           { key: 'cms_config', value: stampedConfig },
@@ -1015,7 +1145,7 @@ async function startServer() {
       // 2. Also mirror into franquicias row (prefijo: 'CMS_CONFIG') for redundancy
       let mirrorSuccess = false;
       try {
-        const { data: existing } = await supabaseAdmin
+        const { data: existing } = await client
           .from('franquicias')
           .select('id')
           .eq('prefijo', 'CMS_CONFIG')
@@ -1023,13 +1153,13 @@ async function startServer() {
 
         const jsonStr = JSON.stringify(stampedConfig);
         if (existing?.id) {
-          const { error: upErr } = await supabaseAdmin
+          const { error: upErr } = await client
             .from('franquicias')
             .update({ email: jsonStr, pais: 'CONFIGURACION_CMS_INBR', puede_imprimir: true })
             .eq('id', existing.id);
           mirrorSuccess = !upErr;
         } else {
-          const { error: insErr } = await supabaseAdmin
+          const { error: insErr } = await client
             .from('franquicias')
             .insert({ prefijo: 'CMS_CONFIG', pais: 'CONFIGURACION_CMS_INBR', email: jsonStr, puede_imprimir: true });
           mirrorSuccess = !insErr;
@@ -1055,13 +1185,15 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     try {
+      const client = ensureSupabaseAdmin(res);
+      if (!client) return;
       const [settingsRes, franqRes] = await Promise.all([
-        supabaseAdmin
+        client
           .from('site_settings')
           .select('value')
           .eq('key', 'cms_config')
           .maybeSingle(),
-        supabaseAdmin
+        client
           .from('franquicias')
           .select('email')
           .eq('prefijo', 'CMS_CONFIG')
@@ -1117,7 +1249,7 @@ async function startServer() {
       }
 
       // Check if API key is configured
-      if (!process.env.GEMINI_API_KEY) {
+      if (!ai || !geminiApiKey) {
         res.json({
           reply: `🐾 **Bienvenido al Asistente INBR**.\n\n` +
             `Actualmente el asistente está en modo de demostración. Puedes consultar información oficial sobre:\n` +

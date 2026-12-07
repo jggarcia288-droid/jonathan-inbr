@@ -191,3 +191,16 @@ export function isLegacyStockUrl(url?: string): boolean {
   if (!url) return true;
   return url.includes('images.unsplash.com');
 }
+
+const DEFAULT_BREED_STOCK_URLS = new Set<string>(Object.values(BREED_IMAGES));
+
+export function hasRealSpecimenPhoto(url?: string | null): boolean {
+  if (!url) return false;
+  const trimmed = String(url).trim();
+  if (!trimmed || trimmed === '/logo-inbr.jpg' || trimmed.includes('default-dog')) {
+    return false;
+  }
+  if (isLegacyStockUrl(trimmed)) return false;
+  if (DEFAULT_BREED_STOCK_URLS.has(trimmed)) return false;
+  return true;
+}

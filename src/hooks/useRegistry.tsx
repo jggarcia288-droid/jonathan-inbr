@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { BREEDERS_DIRECTORY, DogRecord } from '../data/registryData';
 import { supabase, SupabasePerro, searchDogInSupabase as libSearchDog } from '../lib/supabase';
-import { getBreedImageByIdOrName, isLegacyStockUrl, resolveOfficialBreed } from '../utils/breedImages';
+import { getBreedImageByIdOrName, hasRealSpecimenPhoto, isLegacyStockUrl, resolveOfficialBreed } from '../utils/breedImages';
 import { SASHA_GENOGRAM_RECORDS } from '../utils/documentThemes';
 
 export { supabase };
@@ -180,6 +180,11 @@ function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
     titles: primary.titles && primary.titles.length > 0 ? primary.titles : secondary.titles,
     dna: primary.dna && primary.dna !== 'XXX' ? primary.dna : secondary.dna || primary.dna,
     level: primary.level || secondary.level,
+    imageUrl: hasRealSpecimenPhoto(primary.imageUrl)
+      ? primary.imageUrl
+      : hasRealSpecimenPhoto(secondary.imageUrl)
+      ? secondary.imageUrl
+      : primary.imageUrl || secondary.imageUrl,
     extraFields: primary.extraFields || secondary.extraFields,
     genogram: primary.genogram || secondary.genogram,
   };
@@ -633,7 +638,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         ? 'EDICION_ESPECIAL'
         : 'EXCEL_IMPORT';
 
-      const incoming = {
+      const incoming: Record<string, any> = {
         numero_registro: dbStorageReg,
         nombre: (d.name || (isGeno ? 'ANCESTRO GENOGRAMA' : `EJEMPLAR ${dbStorageReg}`)).trim().toUpperCase(),
         raza: resolveOfficialBreed(isGeno ? d.regNumber || '' : dbStorageReg, d.breed),
@@ -648,6 +653,9 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         tipo_registro: dbTipoRegistro,
         paquete_vendido: serializePerroMetadata(d),
       };
+      if (hasRealSpecimenPhoto(d.imageUrl)) {
+        incoming.fotos = [d.imageUrl];
+      }
       const existing = dedupedRecordsMap.get(dbStorageReg);
       if (!existing) {
         dedupedRecordsMap.set(dbStorageReg, incoming);
@@ -805,27 +813,61 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         dbPatch.paquete_vendido = serializePerroMetadata(mergedDog);
       }
 
-      const { error } = await supabase
-        .from('perros')
-        .update(dbPatch)
-        .in('numero_registro', [resolvedTargetReg, `*${resolvedTargetReg}*`]);
+      if (Object.keys(dbPatch).length > 0) {
+        let updatedViaServer = false;
+        let notInDbYet = false;
+        try {
+          const serverRes = await fetch('/api/registry/update-dog', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ targetReg: resolvedTargetReg, dbPatch }),
+          });
+          if (serverRes.ok) {
+            const sJson = await serverRes.json();
+            if (sJson?.success) {
+              updatedViaServer = true;
+              notInDbYet = Boolean(sJson.notInDbYet);
+            }
+          }
+        } catch (srvErr) {
+          console.warn('Server update-dog fallback to direct Supabase:', srvErr);
+        }
 
-      if (error) {
-        return { success: false, error: error.message };
+        if (!updatedViaServer) {
+          const { error } = await supabase
+            .from('perros')
+            .update(dbPatch)
+            .in('numero_registro', [resolvedTargetReg, `*${resolvedTargetReg}*`]);
+
+          if (error) {
+            return { success: false, error: error.message };
+          }
+        }
+
+        if (notInDbYet && mergedDog.regNumber) {
+          await addDogsFromExcel([mergedDog as DogRecord]);
+        }
       }
 
-      setAllRecords((prev) =>
-        prev.map((d) => {
+      setAllRecords((prev) => {
+        let foundInList = false;
+        const nextList = prev.map((d) => {
           if (
             getDogStorageMapKey(d) === targetAlnum ||
             normalizePedigreeAlnum(d.regNumber) === targetAlnum ||
             (d.storageKey || d.regNumber || '').trim().toUpperCase() === resolvedTargetReg
           ) {
+            foundInList = true;
             return { ...d, ...patch, regNumber: currentDog?.isGenogramRef ? (patch.regNumber ?? d.regNumber) : nextReg };
           }
           return d;
-        })
-      );
+        });
+        if (!foundInList && currentDog) {
+          return [{ ...currentDog, ...patch }, ...nextList];
+        }
+        return nextList;
+      });
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Error al actualizar en Supabase' };

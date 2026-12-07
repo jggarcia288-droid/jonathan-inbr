@@ -54,11 +54,17 @@ export interface IndividualFormPdfData {
 }
 
 export interface PuppyItemPdfData {
+  name?: string;
   gender?: 'Macho' | 'Hembra' | '';
   color?: string;
+  microchip?: string;
+  puppyRegNumber?: string;
+  photoDataUrl?: string;
+  photoUrl?: string;
 }
 
 export interface LitterFormPdfData {
+  trackingFolio?: string;
   breed?: string;
   birthDate?: string;
   matingDate?: string;
@@ -68,7 +74,9 @@ export interface LitterFormPdfData {
   fatherInbr?: string;
   fatherName?: string;
   fatherOwner?: string;
+  fatherOwnerSignature?: string;
   fatherCoOwner?: string;
+  fatherCoOwnerSignature?: string;
   fatherAddress?: string;
   fatherCity?: string;
   fatherState?: string;
@@ -79,7 +87,9 @@ export interface LitterFormPdfData {
   motherInbr?: string;
   motherName?: string;
   motherOwner?: string;
+  motherOwnerSignature?: string;
   motherCoOwner?: string;
+  motherCoOwnerSignature?: string;
   motherAddress?: string;
   motherCity?: string;
   motherState?: string;
@@ -88,6 +98,7 @@ export interface LitterFormPdfData {
   motherEmail?: string;
   // Litter Owner
   litterOwnerName?: string;
+  litterOwnerSignature?: string;
   litterOwnerAddress?: string;
   litterOwnerCity?: string;
   litterOwnerState?: string;
@@ -405,6 +416,14 @@ export function generateLitterFormPdf(data?: Partial<LitterFormPdfData>, isBlank
   pdf.setTextColor(70, 70, 70);
   pdf.text('The new era is here', pageWidth / 2, 19, { align: 'center' });
 
+  // Top-right tracking folio badge (if present)
+  if (!isBlank && d.trackingFolio) {
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(8);
+    pdf.setTextColor(120, 88, 12);
+    pdf.text(`FOLIO: ${d.trackingFolio}`, 14, 22);
+  }
+
   // INBR Seal Top Right
   pdf.setDrawColor(180, 140, 40);
   pdf.setFillColor(250, 245, 230);
@@ -427,7 +446,7 @@ export function generateLitterFormPdf(data?: Partial<LitterFormPdfData>, isBlank
     pdf.text(title, x + 2, y + 4.2);
   };
 
-  const drawFieldUnderline = (label: string, value: any, xStart: number, lineWidth: number, y: number) => {
+  const drawFieldUnderline = (label: string, value: any, xStart: number, lineWidth: number, y: number, italic = false) => {
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7);
     pdf.setTextColor(30, 30, 30);
@@ -438,10 +457,13 @@ export function generateLitterFormPdf(data?: Partial<LitterFormPdfData>, isBlank
     pdf.line(lineStartX, y + 0.8, lineEndX, y + 0.8);
 
     if (value && !isBlank) {
-      pdf.setFont('helvetica', 'normal');
+      pdf.setFont('helvetica', italic ? 'italic' : 'normal');
       pdf.setFontSize(7);
       pdf.setTextColor(0, 0, 0);
-      pdf.text(String(value), lineStartX + 1, y);
+      const maxTextW = Math.max(8, lineEndX - lineStartX - 2);
+      const valStr = String(value);
+      const clipped = pdf.splitTextToSize(valStr, maxTextW)[0] || valStr;
+      pdf.text(clipped, lineStartX + 1, y);
     }
   };
 
@@ -488,8 +510,8 @@ export function generateLitterFormPdf(data?: Partial<LitterFormPdfData>, isBlank
 
   // Row 4: FIRMA DEL DUEÑO DEL PADRE / FIRMA DEL DUEÑO DE LA MADRE
   curY += fieldGap;
-  drawFieldUnderline('FIRMA DEL DUEÑO DEL PADRE ', '', col1X, colW, curY);
-  drawFieldUnderline('FIRMA DEL DUEÑO DE LA MADRE ', '', col2X, colW, curY);
+  drawFieldUnderline('FIRMA DEL DUEÑO DEL PADRE ', d.fatherOwnerSignature, col1X, colW, curY, true);
+  drawFieldUnderline('FIRMA DEL DUEÑO DE LA MADRE ', d.motherOwnerSignature, col2X, colW, curY, true);
 
   // Row 5: NOMBRE DEL COPROPIETARIO, SI APLICA
   curY += fieldGap;
@@ -498,8 +520,8 @@ export function generateLitterFormPdf(data?: Partial<LitterFormPdfData>, isBlank
 
   // Row 6: FIRMA DEL COPROPIETARIO, SI APLICA
   curY += fieldGap;
-  drawFieldUnderline('FIRMA DEL COPROPIETARIO, SI APLICA ', '', col1X, colW, curY);
-  drawFieldUnderline('FIRMA DEL COPROPIETARIO, SI APLICA ', '', col2X, colW, curY);
+  drawFieldUnderline('FIRMA DEL COPROPIETARIO, SI APLICA ', d.fatherCoOwnerSignature, col1X, colW, curY, true);
+  drawFieldUnderline('FIRMA DEL COPROPIETARIO, SI APLICA ', d.motherCoOwnerSignature, col2X, colW, curY, true);
 
   // Row 7: DIRECCIÓN ACTUAL
   curY += fieldGap;
@@ -532,7 +554,7 @@ export function generateLitterFormPdf(data?: Partial<LitterFormPdfData>, isBlank
   curY += 11;
   // Row 1: NOMBRE DEL PROPIETARIO: ____________ FIRMA DEL PROPIETARIO: ____________
   drawFieldUnderline('NOMBRE DEL PROPIETARIO ', d.litterOwnerName, 14, 98, curY);
-  drawFieldUnderline('FIRMA DEL PROPIETARIO ', '', 115, 81, curY);
+  drawFieldUnderline('FIRMA DEL PROPIETARIO ', d.litterOwnerSignature, 115, 81, curY, true);
 
   // Row 2: DIRECCIÓN ACTUAL / CIUDAD / ESTADO/ PROVIDENCIA
   curY += fieldGap + 1;
@@ -546,21 +568,50 @@ export function generateLitterFormPdf(data?: Partial<LitterFormPdfData>, isBlank
   drawFieldUnderline('PAÍS ', d.litterOwnerCountry || 'MÉXICO', 52, 40, curY);
   drawFieldUnderline('EMAIL ', d.litterOwnerEmail, 95, 101, curY);
 
+  // Note on Permanentes workflow
+  curY += 14;
+  pdf.setFillColor(248, 245, 236);
+  pdf.setDrawColor(180, 140, 40);
+  pdf.rect(14, curY, pageWidth - 28, 16, 'FD');
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(7.5);
+  pdf.setTextColor(120, 88, 12);
+  pdf.text('CONTROL ANTI-FRAUDE INBR & EMISIÓN DE APLICACIONES PARA EL PERMANENTE:', 17, curY + 5.5);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(6.8);
+  pdf.setTextColor(40, 40, 40);
+  pdf.text(
+    'Cada cachorro listado en la Página 2 debe incluir su fotografía individual anti-fraude. Con esta acta se genera 1 Aplicación para el Permanente por cachorro;',
+    17,
+    curY + 10
+  );
+  pdf.text(
+    'el Certificado Permanente definitivo se expide una vez que el nuevo propietario liquida el pago y entrega su aplicación firmada a INBR.',
+    17,
+    curY + 13.8
+  );
+
   // ==========================================================
-  // PAGE 2: INFORMACIÓN DE LOS CACHORROS (12 CACHORROS)
+  // PAGE 2: INFORMACIÓN DE LOS CACHORROS (12 CACHORROS CON FOTOS)
   // ==========================================================
   pdf.addPage('a4', 'portrait');
   pdf.setFillColor(255, 255, 255);
   pdf.rect(0, 0, pageWidth, pageHeight, 'F');
 
   // Page 2 Header Box
-  drawSectionTitle('INFORMACIÓN DE LOS CACHORROS', 14, 14, 75);
+  drawSectionTitle('INFORMACIÓN DE LOS CACHORROS (1 AL 12 • CONTROL ANTI-FRAUDE)', 14, 12, 120);
+  if (!isBlank && d.trackingFolio) {
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(120, 88, 12);
+    pdf.text(`FOLIO: ${d.trackingFolio}`, pageWidth - 14, 16, { align: 'right' });
+  }
 
-  let pupY = 28;
-  const pupCol1 = 14;
-  const pupCol2 = 78;
-  const pupCol3 = 142;
-  const pupWidth = 54;
+  const pupStartY = 23;
+  const pupColX = [14, 76, 138];
+  const pupBoxW = 58;
+  const pupBoxH = 53;
+  const rowStepY = 56;
 
   const puppiesList = d.puppies || [];
 
@@ -569,55 +620,110 @@ export function generateLitterFormPdf(data?: Partial<LitterFormPdfData>, isBlank
     for (let col = 0; col < 3; col++) {
       const idx = row * 3 + col;
       const pupNumber = idx + 1;
-      const x = col === 0 ? pupCol1 : col === 1 ? pupCol2 : pupCol3;
-      const y = pupY + row * 28;
+      const x = pupColX[col];
+      const y = pupStartY + row * rowStepY;
       const pupData = puppiesList[idx];
 
-      // Label: CACHORRO 1
-      pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(8);
-      pdf.setTextColor(20, 20, 20);
-      pdf.text(`CACHORRO ${pupNumber}`, x, y);
+      // Outer puppy card box
+      pdf.setDrawColor(160, 160, 160);
+      pdf.setFillColor(252, 252, 250);
+      pdf.setLineWidth(0.25);
+      pdf.rect(x, y, pupBoxW, pupBoxH, 'FD');
 
-      // Checkbox MACHO
+      // Card header strip
+      pdf.setFillColor(240, 234, 214);
+      pdf.rect(x, y, pupBoxW, 5.5, 'F');
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(7.2);
+      pdf.setTextColor(20, 20, 20);
+      const folioTag = !isBlank && pupData?.puppyRegNumber ? ` · ${pupData.puppyRegNumber}` : '';
+      pdf.text(`CACHORRO ${pupNumber}${folioTag}`, x + 1.8, y + 4);
+
+      // Left column inside card: Anti-fraud photo box (20x20mm)
+      const photoX = x + 2;
+      const photoY = y + 7.5;
+      const photoSize = 20;
+      pdf.setDrawColor(180, 150, 60);
+      pdf.setFillColor(245, 245, 245);
+      pdf.rect(photoX, photoY, photoSize, photoSize, 'FD');
+
+      if (!isBlank && pupData?.photoDataUrl) {
+        try {
+          const imgFormat = pupData.photoDataUrl.startsWith('data:image/png') ? 'PNG' : 'JPEG';
+          pdf.addImage(pupData.photoDataUrl, imgFormat, photoX + 0.3, photoY + 0.3, photoSize - 0.6, photoSize - 0.6);
+        } catch {
+          pdf.setFont('helvetica', 'normal');
+          pdf.setFontSize(5.5);
+          pdf.setTextColor(120, 120, 120);
+          pdf.text('FOTO', photoX + 7, photoY + 11);
+        }
+      } else {
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(5.5);
+        pdf.setTextColor(130, 130, 130);
+        pdf.text('FOTO', photoX + 10, photoY + 9.5, { align: 'center' });
+        pdf.text('CACHORRO', photoX + 10, photoY + 12.5, { align: 'center' });
+      }
+
+      // Right column inside card: MACHO / HEMBRA checkboxes
+      const rx = x + 24.5;
       const isMacho = !isBlank && pupData && pupData.gender === 'Macho';
       const isHembra = !isBlank && pupData && pupData.gender === 'Hembra';
 
       pdf.setDrawColor(40, 40, 40);
       pdf.setLineWidth(0.3);
-      pdf.rect(x + 28, y - 3.5, 4, 4, 'S');
+      pdf.rect(rx, y + 8.5, 3.6, 3.6, 'S');
       pdf.setFont('helvetica', 'bold');
-      pdf.setFontSize(7);
-      pdf.text('MACHO', x + 34, y - 0.5);
-      if (isMacho) {
-        pdf.text('X', x + 29, y - 0.5);
-      }
+      pdf.setFontSize(6.5);
+      pdf.setTextColor(25, 25, 25);
+      pdf.text('MACHO', rx + 5, y + 11.4);
+      if (isMacho) pdf.text('X', rx + 0.9, y + 11.4);
 
-      // Checkbox HEMBRA
-      pdf.rect(x + 28, y + 2.5, 4, 4, 'S');
-      pdf.text('HEMBRA', x + 34, y + 5.5);
-      if (isHembra) {
-        pdf.text('X', x + 29, y + 5.5);
-      }
+      pdf.rect(rx, y + 14.5, 3.6, 3.6, 'S');
+      pdf.text('HEMBRA', rx + 5, y + 17.4);
+      if (isHembra) pdf.text('X', rx + 0.9, y + 17.4);
 
-      // COLOR/MARCAS line
+      // Name line below photo/checkboxes
       pdf.setFont('helvetica', 'normal');
-      pdf.setFontSize(7);
-      pdf.text('COLOR/MARCAS', x, y + 12);
-      pdf.line(x + 23, y + 12.8, x + pupWidth, y + 12.8);
-
-      if (!isBlank && pupData && pupData.color) {
+      pdf.setFontSize(6.2);
+      pdf.setTextColor(60, 60, 60);
+      pdf.text('NOMBRE:', x + 2, y + 32.5);
+      pdf.line(x + 14, y + 33.2, x + pupBoxW - 2, y + 33.2);
+      if (!isBlank && pupData?.name) {
         pdf.setFont('helvetica', 'bold');
-        pdf.text(pupData.color.substring(0, 20), x + 24, y + 12);
+        pdf.setTextColor(0, 0, 0);
+        pdf.text(String(pupData.name).substring(0, 24), x + 15, y + 32.5);
+      }
+
+      // Color / Marcas line
+      pdf.setFont('helvetica', 'normal');
+      pdf.setTextColor(60, 60, 60);
+      pdf.text('COLOR/MARCAS:', x + 2, y + 39.5);
+      pdf.line(x + 22, y + 40.2, x + pupBoxW - 2, y + 40.2);
+      if (!isBlank && pupData?.color) {
+        pdf.setFont('helvetica', 'bold');
+        pdf.setTextColor(0, 0, 0);
+        pdf.text(String(pupData.color).substring(0, 20), x + 23, y + 39.5);
+      }
+
+      // Microchip line
+      pdf.setFont('helvetica', 'normal');
+      pdf.setTextColor(60, 60, 60);
+      pdf.text('MICROCHIP:', x + 2, y + 46.5);
+      pdf.line(x + 17, y + 47.2, x + pupBoxW - 2, y + 47.2);
+      if (!isBlank && pupData?.microchip) {
+        pdf.setFont('courier', 'bold');
+        pdf.setTextColor(0, 0, 0);
+        pdf.text(String(pupData.microchip).substring(0, 20), x + 18, y + 46.5);
       }
     }
   }
 
   // BOTTOM LEGAL BOX (Page 2)
-  const bottomBoxY = 155;
+  const bottomBoxY = 250;
   pdf.setFillColor(242, 242, 242);
   pdf.setDrawColor(80, 80, 80);
-  pdf.rect(14, bottomBoxY, pageWidth - 28, 22, 'FD');
+  pdf.rect(14, bottomBoxY, pageWidth - 28, 24, 'FD');
 
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
@@ -639,10 +745,100 @@ export function generateLitterFormPdf(data?: Partial<LitterFormPdfData>, isBlank
   // Line for signature
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(7);
-  pdf.text('NOMBRE Y FIRMA DEL DUEÑO DE LA CAMADA', 17, bottomBoxY + 17);
-  pdf.line(78, bottomBoxY + 17.5, pageWidth - 18, bottomBoxY + 17.5);
+  pdf.text('NOMBRE Y FIRMA DEL DUEÑO DE LA CAMADA', 17, bottomBoxY + 18.5);
+  pdf.line(78, bottomBoxY + 19, pageWidth - 18, bottomBoxY + 19);
+  if (!isBlank && (d.litterOwnerSignature || d.litterOwnerName)) {
+    pdf.setFont('helvetica', 'italic');
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(0, 0, 0);
+    pdf.text(
+      [d.litterOwnerName, d.litterOwnerSignature ? `(Firma: ${d.litterOwnerSignature})` : '']
+        .filter(Boolean)
+        .join(' — ')
+        .substring(0, 70),
+      80,
+      bottomBoxY + 18.2
+    );
+  }
 
   return pdf;
+}
+
+/**
+ * Converts a File, data URL, or remote HTTP image URL to a resized JPEG data URL for crisp embedding in jsPDF.
+ */
+export async function fileOrUrlToPdfDataUrl(
+  source: File | string | null | undefined,
+  maxSizePx: number = 420
+): Promise<string | undefined> {
+  if (!source) return undefined;
+  try {
+    let rawUrl = '';
+    let shouldRevoke = false;
+    if (typeof source === 'string') {
+      rawUrl = source.trim();
+      if (!rawUrl) return undefined;
+    } else {
+      rawUrl = URL.createObjectURL(source);
+      shouldRevoke = true;
+    }
+
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.crossOrigin = 'anonymous';
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = rawUrl;
+      });
+      const ratio = Math.min(1, maxSizePx / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || maxSizePx) * ratio));
+      const h = Math.max(1, Math.round((img.naturalHeight || maxSizePx) * ratio));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return undefined;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+      return canvas.toDataURL('image/jpeg', 0.88);
+    } finally {
+      if (shouldRevoke && rawUrl) {
+        URL.revokeObjectURL(rawUrl);
+      }
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Async wrapper that resolves puppy File/URL photos into embedded dataURLs before generating the 2-page Litter PDF.
+ */
+export async function buildLitterFormPdfWithPhotos(
+  data: Partial<LitterFormPdfData>,
+  puppySources?: Array<File | string | null | undefined>
+): Promise<jsPDF> {
+  const basePuppies = data.puppies || [];
+  const enrichedPuppies: PuppyItemPdfData[] = await Promise.all(
+    basePuppies.map(async (pup, idx) => {
+      if (pup.photoDataUrl) return pup;
+      const src = puppySources?.[idx] ?? pup.photoUrl;
+      const dataUrl = await fileOrUrlToPdfDataUrl(src);
+      return {
+        ...pup,
+        photoDataUrl: dataUrl,
+      };
+    })
+  );
+  return generateLitterFormPdf(
+    {
+      ...data,
+      puppies: enrichedPuppies,
+    },
+    false
+  );
 }
 
 /**
