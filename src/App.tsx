@@ -29,6 +29,7 @@ import { LiveCmsInlineEditor } from './components/LiveCmsInlineEditor';
 import { NotificationCenterModal } from './components/NotificationCenterModal';
 import { NotificationToast } from './components/NotificationToast';
 import { AiSupportChatFloatingWidget } from './components/AiSupportChatFloatingWidget';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { DogRecord } from './data/registryData';
 import { useDynamicContent } from './utils/dynamicContent';
 import { FileSpreadsheet, Lock, ArrowUp, ArrowLeft } from 'lucide-react';
@@ -268,41 +269,61 @@ function MainApp() {
       <Footer />
 
       {/* Certificate Modal */}
-      <PedigreeCertificateModal
-        dog={selectedDogForModal}
-        onClose={() => setSelectedDogForModal(null)}
-        onOpenAdminPanel={() => setAdminPanelOpen(true)}
-      />
+      <ErrorBoundary
+        fallbackTitle="No se pudo mostrar el certificado"
+        onReset={() => setSelectedDogForModal(null)}
+      >
+        <PedigreeCertificateModal
+          dog={selectedDogForModal}
+          onClose={() => setSelectedDogForModal(null)}
+          onOpenAdminPanel={() => setAdminPanelOpen(true)}
+        />
+      </ErrorBoundary>
 
       {/* Admin Exclusive Master Panel Modal (Jonathan García) */}
-      <AdminRepresentativePanelModal
-        isOpen={adminPanelOpen}
-        onClose={() => {
-          setAdminPanelOpen(false);
-          if (typeof window !== 'undefined' && window.location.hash.includes('admin')) {
-            window.history.replaceState(null, '', window.location.pathname + window.location.search);
-          }
-        }}
-        onOpenCertificateModal={(dog) => setSelectedDogForModal(dog)}
-        onOpenExcelImporter={() => setExcelImporterOpen(true)}
-        onOpenNotifications={() => setNotificationCenterOpen(true)}
-      />
+      <ErrorBoundary
+        fallbackTitle="El Panel Master tuvo un inconveniente"
+        onReset={() => setAdminPanelOpen(false)}
+      >
+        <AdminRepresentativePanelModal
+          isOpen={adminPanelOpen}
+          onClose={() => {
+            setAdminPanelOpen(false);
+            if (typeof window !== 'undefined' && window.location.hash.includes('admin')) {
+              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
+          }}
+          onOpenCertificateModal={(dog) => setSelectedDogForModal(dog)}
+          onOpenExcelImporter={() => setExcelImporterOpen(true)}
+          onOpenNotifications={() => setNotificationCenterOpen(true)}
+        />
+      </ErrorBoundary>
 
       {/* Excel Importer Modal (Top-level z-[200] overlay - Accessible inside or outside Master Panel) */}
-      <ExcelDatabaseImporter
-        isOpen={excelImporterOpen}
-        onClose={() => setExcelImporterOpen(false)}
-      />
+      <ErrorBoundary
+        fallbackTitle="El importador de Excel tuvo un inconveniente"
+        onReset={() => setExcelImporterOpen(false)}
+      >
+        <ExcelDatabaseImporter
+          isOpen={excelImporterOpen}
+          onClose={() => setExcelImporterOpen(false)}
+        />
+      </ErrorBoundary>
 
       {/* Representative Exclusive Panel Modal (Cargar Camadas, Homologaciones, Iniciales) */}
-      <RepresentativePanelModal
-        isOpen={representativePanelOpen}
-        onClose={() => setRepresentativePanelOpen(false)}
-        onOpenMasterPanel={() => {
-          setRepresentativePanelOpen(false);
-          setAdminPanelOpen(true);
-        }}
-      />
+      <ErrorBoundary
+        fallbackTitle="El Panel de Representantes tuvo un inconveniente"
+        onReset={() => setRepresentativePanelOpen(false)}
+      >
+        <RepresentativePanelModal
+          isOpen={representativePanelOpen}
+          onClose={() => setRepresentativePanelOpen(false)}
+          onOpenMasterPanel={() => {
+            setRepresentativePanelOpen(false);
+            setAdminPanelOpen(true);
+          }}
+        />
+      </ErrorBoundary>
 
       {/* Floating Real-Time Live CMS Editor */}
       <LiveCmsInlineEditor onOpenMasterPanel={() => setAdminPanelOpen(true)} />
@@ -344,14 +365,16 @@ function MainApp() {
 
 export default function App() {
   return (
-    <LanguageProvider>
-      <AuthProvider>
-        <RegistryProvider>
-          <NotificationProvider>
-            <MainApp />
-          </NotificationProvider>
-        </RegistryProvider>
-      </AuthProvider>
-    </LanguageProvider>
+    <ErrorBoundary fallbackTitle="Ocurrió un problema al cargar la plataforma INBR">
+      <LanguageProvider>
+        <AuthProvider>
+          <RegistryProvider>
+            <NotificationProvider>
+              <MainApp />
+            </NotificationProvider>
+          </RegistryProvider>
+        </AuthProvider>
+      </LanguageProvider>
+    </ErrorBoundary>
   );
 }

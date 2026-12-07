@@ -1636,6 +1636,20 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     [scannedItems]
   );
 
+  // Keep Owner strictly in read-only 'search'/'generator' and Representative in allowed tabs
+  // CRITICAL: Must stay ABOVE `if (!isOpen) return null;` to preserve React hook call order!
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    if (user?.role === 'OWNER' && activeTab !== 'search' && activeTab !== 'generator') {
+      setActiveTab('search');
+    } else if (
+      user?.role === 'REPRESENTATIVE' &&
+      !['litters', 'generator', 'tramites', 'search'].includes(activeTab)
+    ) {
+      setActiveTab('litters');
+    }
+  }, [isAuthenticated, user?.role, activeTab]);
+
   if (!isOpen) return null;
 
   // Authentication Handlers (Secure wipe on exit, no credentials stored in component state)
@@ -1674,13 +1688,6 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   const isCurrentRepAllowedToPrint = Boolean(
     isAuthenticated && (isMasterUser || (isRepresentativeUser && user?.canPrint === true))
   );
-
-  // If a logged-in Owner opens the panel, keep them strictly in read-only 'search'
-  useEffect(() => {
-    if (isAuthenticated && user?.role === 'OWNER' && activeTab !== 'search' && activeTab !== 'generator') {
-      setActiveTab('search');
-    }
-  }, [isAuthenticated, user?.role, activeTab]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/95 backdrop-blur-md overflow-hidden animate-fadeIn print:p-0 print:bg-white print:overflow-visible">
