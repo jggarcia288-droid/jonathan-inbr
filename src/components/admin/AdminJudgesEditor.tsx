@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Award, Plus, Trash2, Camera, UploadCloud, Star, MapPin, Save, CheckCircle2 } from 'lucide-react';
-import { TeamJudge, uploadCmsImage, syncTeamToSupabase } from '../../utils/dynamicContent';
+import { Award, Plus, Trash2, Camera, UploadCloud, Save, CheckCircle2, Loader2 } from 'lucide-react';
+import { TeamJudge, uploadCmsImage, syncTeamToSupabase, markLocalEditActivity } from '../../utils/dynamicContent';
 
 interface AdminJudgesEditorProps {
   isAdmin: boolean;
@@ -8,49 +8,85 @@ interface AdminJudgesEditorProps {
   onChange: (updated: TeamJudge[]) => void;
 }
 
+function ensureUniqueJudgeIds(list: TeamJudge[]): TeamJudge[] {
+  const seen = new Set<string>();
+  return list.map((item, idx) => {
+    let candidate = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `judge-${idx + 1}`;
+    if (seen.has(candidate)) {
+      let suffix = idx + 1;
+      while (seen.has(`${candidate}-${suffix}`)) suffix++;
+      candidate = `${candidate}-${suffix}`;
+    }
+    seen.add(candidate);
+    return candidate === item.id ? item : { ...item, id: candidate };
+  });
+}
+
 export const AdminJudgesEditor: React.FC<AdminJudgesEditorProps> = ({
   isAdmin,
   judges,
   onChange,
 }) => {
-  const [localList, setLocalList] = useState<TeamJudge[]>(judges);
+  const [localList, setLocalList] = useState<TeamJudge[]>(() => ensureUniqueJudgeIds(judges));
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [savedId, setSavedId] = useState<string | null>(null);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
+  const [uploadingIds, setUploadingIds] = useState<Record<string, boolean>>({});
+
+  const latestListRef = useRef<TeamJudge[]>(localList);
   const debounceRef = useRef<any>(null);
+  const isDirtyRef = useRef<boolean>(false);
+  const uploadingCountRef = useRef<number>(0);
+  const editVersionRef = useRef<number>(0);
 
   useEffect(() => {
-    setLocalList(judges);
+    if (isDirtyRef.current || uploadingCountRef.current > 0) return;
+    const normalized = ensureUniqueJudgeIds(judges);
+    latestListRef.current = normalized;
+    setLocalList(normalized);
   }, [judges]);
 
-  const commitChanges = (updated: TeamJudge[], immediate: boolean = false) => {
-    setLocalList(updated);
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
+
+  const persistSnapshot = async (snapshot: TeamJudge[], version: number) => {
+    onChange(snapshot);
+    const res = await syncTeamToSupabase({ judgesList: snapshot });
+    if (version !== editVersionRef.current) return;
+    if (res.success) {
+      isDirtyRef.current = false;
+      setSaveStatus('saved');
+      setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setTimeout(() => setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev)), 3000);
+    } else {
+      setSaveStatus('error');
+    }
+  };
+
+  const applyUpdate = (
+    updater: (prev: TeamJudge[]) => TeamJudge[],
+    immediate: boolean = false
+  ) => {
+    markLocalEditActivity();
+    isDirtyRef.current = true;
+    editVersionRef.current += 1;
+    const version = editVersionRef.current;
+
+    const next = ensureUniqueJudgeIds(updater(latestListRef.current));
+    latestListRef.current = next;
+    setLocalList(next);
     setSaveStatus('saving');
+
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    
+
     if (immediate) {
-      onChange(updated);
-      syncTeamToSupabase({ judgesList: updated }).then((res) => {
-        if (res.success) {
-          setSaveStatus('saved');
-          setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-          setTimeout(() => setSaveStatus('idle'), 3000);
-        } else {
-          setSaveStatus('error');
-        }
-      });
+      persistSnapshot(next, version);
     } else {
       debounceRef.current = setTimeout(() => {
-        onChange(updated);
-        syncTeamToSupabase({ judgesList: updated }).then((res) => {
-          if (res.success) {
-            setSaveStatus('saved');
-            setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-            setTimeout(() => setSaveStatus('idle'), 3000);
-          } else {
-            setSaveStatus('error');
-          }
-        });
+        persistSnapshot(latestListRef.current, editVersionRef.current);
       }, 600);
     }
   };
@@ -58,7 +94,7 @@ export const AdminJudgesEditor: React.FC<AdminJudgesEditorProps> = ({
   const handleAddJudge = () => {
     if (!isAdmin) return;
     const newJudge: TeamJudge = {
-      id: `judge-${Date.now()}`,
+      id: `judge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: 'Nuevo Juez Oficial',
       origin: 'México',
       specialty: 'Conformación Bull & Molosos',
@@ -66,63 +102,89 @@ export const AdminJudgesEditor: React.FC<AdminJudgesEditorProps> = ({
       badge: 'Juez Licenciado INBR',
       image: '',
     };
-    commitChanges([...localList, newJudge], true);
+    applyUpdate((prev) => [...prev, newJudge], true);
   };
 
   const handleUpdate = (id: string, patch: Partial<TeamJudge>) => {
     if (!isAdmin) return;
-    const updated = localList.map((j) => (j.id === id ? { ...j, ...patch } : j));
-    commitChanges(updated, false);
+    applyUpdate((prev) => prev.map((j) => (j.id === id ? { ...j, ...patch } : j)), false);
   };
 
   const handleDelete = (id: string) => {
     if (!isAdmin) return;
-    if (localList.length <= 1) {
+    if (latestListRef.current.length <= 1) {
       return;
     }
-    const updated = localList.filter((j) => j.id !== id);
-    commitChanges(updated, true);
+    applyUpdate((prev) => prev.filter((j) => j.id !== id), true);
   };
 
   const handleImageUpload = async (id: string, file: File) => {
     if (!isAdmin) return;
+    uploadingCountRef.current += 1;
+    setUploadingIds((prev) => ({ ...prev, [id]: true }));
+    markLocalEditActivity();
     try {
       const url = await uploadCmsImage(file);
-      const updated = localList.map((j) => (j.id === id ? { ...j, image: url } : j));
-      commitChanges(updated, true);
+      if (url) {
+        applyUpdate((prev) => prev.map((j) => (j.id === id ? { ...j, image: url } : j)), true);
+      } else {
+        setSaveStatus('error');
+      }
     } catch (e) {
       console.error(e);
+      setSaveStatus('error');
+    } finally {
+      uploadingCountRef.current = Math.max(0, uploadingCountRef.current - 1);
+      setUploadingIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
 
   const handleSaveSingleMember = async (id: string) => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
     setSavedId(id);
     setSaveStatus('saving');
-    onChange(localList);
-    const res = await syncTeamToSupabase({ judgesList: localList });
-    if (res.success) {
-      setSaveStatus('saved');
-      setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      setTimeout(() => {
+    editVersionRef.current += 1;
+    const version = editVersionRef.current;
+    const snapshot = latestListRef.current;
+    onChange(snapshot);
+    const res = await syncTeamToSupabase({ judgesList: snapshot });
+    if (version === editVersionRef.current) {
+      if (res.success) {
+        isDirtyRef.current = false;
+        setSaveStatus('saved');
+        setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        setTimeout(() => {
+          setSavedId(null);
+          setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev));
+        }, 2500);
+      } else {
         setSavedId(null);
-        setSaveStatus('idle');
-      }, 2500);
-    } else {
-      setSaveStatus('error');
+        setSaveStatus('error');
+      }
     }
   };
 
   const handleSaveAll = async () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
     setSaveStatus('saving');
-    onChange(localList);
-    const res = await syncTeamToSupabase({ judgesList: localList });
-    if (res.success) {
-      setSaveStatus('saved');
-      setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      setTimeout(() => setSaveStatus('idle'), 3500);
-    } else {
-      setSaveStatus('error');
-      alert('Error al guardar en Supabase. Verifica tu conexión.');
+    editVersionRef.current += 1;
+    const version = editVersionRef.current;
+    const snapshot = latestListRef.current;
+    onChange(snapshot);
+    const res = await syncTeamToSupabase({ judgesList: snapshot });
+    if (version === editVersionRef.current) {
+      if (res.success) {
+        isDirtyRef.current = false;
+        setSaveStatus('saved');
+        setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        setTimeout(() => setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev)), 3500);
+      } else {
+        setSaveStatus('error');
+      }
     }
   };
 
@@ -235,15 +297,27 @@ export const AdminJudgesEditor: React.FC<AdminJudgesEditorProps> = ({
               {isAdmin ? (
                 <div className="flex-1 space-y-1.5">
                   <label className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1F1A10] border border-[#D4AF37]/60 text-[#FFE885] text-[10px] font-bold hover:bg-gold-gradient hover:text-black cursor-pointer transition-all">
-                    <UploadCloud className="w-3 h-3" />
-                    <span>{judge.image ? 'Cambiar Foto' : 'Subir Foto'}</span>
+                    {uploadingIds[judge.id] ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Subiendo...</span>
+                      </>
+                    ) : (
+                      <>
+                        <UploadCloud className="w-3 h-3" />
+                        <span>{judge.image ? 'Cambiar Foto' : 'Subir Foto'}</span>
+                      </>
+                    )}
                     <input
                       type="file"
                       accept="image/*"
                       className="hidden"
+                      disabled={Boolean(uploadingIds[judge.id])}
                       onChange={(e) => {
-                        if (e.target.files && e.target.files[0]) {
-                          handleImageUpload(judge.id, e.target.files[0]);
+                        const file = e.target.files?.[0];
+                        e.currentTarget.value = '';
+                        if (file) {
+                          handleImageUpload(judge.id, file);
                         }
                       }}
                     />
@@ -252,7 +326,7 @@ export const AdminJudgesEditor: React.FC<AdminJudgesEditorProps> = ({
                   {judge.image && (
                     <button
                       type="button"
-                      onClick={() => handleUpdate(judge.id, { image: '' })}
+                      onClick={() => applyUpdate((prev) => prev.map((j) => (j.id === judge.id ? { ...j, image: '' } : j)), true)}
                       className="w-full text-center text-[10px] text-neutral-500 hover:text-rose-400 py-0.5 cursor-pointer"
                     >
                       Quitar foto

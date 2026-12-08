@@ -1,5 +1,11 @@
 import React, { useState } from 'react';
-import { useDynamicContent, uploadCmsImage, saveDynamicContentAsync } from '../utils/dynamicContent';
+import {
+  useDynamicContent,
+  uploadCmsImage,
+  saveDynamicContentAsync,
+  getDynamicContent,
+  markLocalEditActivity,
+} from '../utils/dynamicContent';
 import { BREED_IMAGES } from '../utils/breedImages';
 import { addActivityLog } from '../utils/activityLogs';
 import { useAuth } from '../hooks/useAuth';
@@ -49,11 +55,20 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
   const [isSavingSupabase, setIsSavingSupabase] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [uploadingField, setUploadingField] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{ type: 'error' | 'info' | 'success'; text: string } | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   // Quick Password Modal for Clients / Unauthenticated visitors
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [quickPassword, setQuickPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
+
+  const showNotice = (type: 'error' | 'info' | 'success', text: string) => {
+    setStatusNotice({ type, text });
+    setTimeout(() => {
+      setStatusNotice((prev) => (prev?.text === text ? null : prev));
+    }, 3500);
+  };
 
   const handleOpenEditor = () => {
     if (isMaster) {
@@ -89,13 +104,16 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
 
   // Local draft state for real-time live preview while typing
   const handleFieldChange = (field: string, value: any) => {
+    markLocalEditActivity();
     updateContent({ [field]: value });
   };
 
   const handleSectionVisibilityToggle = (sectionKey: string, visible: boolean) => {
+    markLocalEditActivity();
+    const latest = getDynamicContent();
     updateContent({
       sectionVisibility: {
-        ...content.sectionVisibility,
+        ...latest.sectionVisibility,
         [sectionKey]: visible,
       },
     });
@@ -103,8 +121,10 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
 
   const handleImageUpload = async (field: string, file: File) => {
     setUploadingField(field);
+    markLocalEditActivity();
     try {
       const url = await uploadCmsImage(file);
+      markLocalEditActivity();
       updateContent({ [field]: url });
       setSaveSuccess(true);
       addActivityLog({
@@ -122,21 +142,23 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
       setTimeout(() => setSaveSuccess(false), 2500);
     } catch (err) {
       console.error(`Error uploading image for ${field}:`, err);
-      alert('Error al subir la imagen. Por favor intenta de nuevo.');
+      showNotice('error', 'Error al subir la imagen. Por favor intenta de nuevo.');
     } finally {
       setUploadingField(null);
     }
   };
 
-  // Team Section Handlers
+  // Team Section Handlers (siempre leen el estado más reciente para evitar sobrescrituras entre pestañas/tarjetas)
   const handleUpdateExecutiveMember = (id: string, field: string, val: string) => {
-    const current = content.executiveTeam || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().executiveTeam || [];
     const updated = current.map((m) => (m.id === id ? { ...m, [field]: val } : m));
     updateContent({ executiveTeam: updated });
   };
 
   const handleExecutiveImageUpload = async (id: string, file: File) => {
     setUploadingField(`exec-${id}`);
+    markLocalEditActivity();
     try {
       const url = await uploadCmsImage(file);
       handleUpdateExecutiveMember(id, 'image', url);
@@ -144,16 +166,17 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
       setTimeout(() => setSaveSuccess(false), 2500);
     } catch (err) {
       console.error('Error uploading executive image:', err);
-      alert('Error al subir la imagen.');
+      showNotice('error', 'Error al subir la foto del directivo.');
     } finally {
       setUploadingField(null);
     }
   };
 
   const handleAddExecutiveMember = () => {
-    const current = content.executiveTeam || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().executiveTeam || [];
     const newMember = {
-      id: `exec-${Date.now()}`,
+      id: `exec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: 'Nuevo Directivo',
       title: 'Cargo Directivo',
       badge: 'Dirección Oficial',
@@ -163,84 +186,129 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
   };
 
   const handleDeleteExecutiveMember = (id: string) => {
-    const current = content.executiveTeam || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().executiveTeam || [];
     if (current.length <= 1) {
-      alert('Debe existir al menos un directivo en el equipo.');
+      showNotice('info', 'Debe existir al menos un directivo en el equipo.');
       return;
     }
     updateContent({ executiveTeam: current.filter((m) => m.id !== id) });
   };
 
   const handleUpdateRepresentative = (id: string, field: string, val: string) => {
-    const current = content.representativesList || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().representativesList || [];
     const updated = current.map((r) => (r.id === id ? { ...r, [field]: val } : r));
     updateContent({ representativesList: updated });
   };
 
+  const handleRepresentativeImageUpload = async (id: string, file: File) => {
+    setUploadingField(`rep-${id}`);
+    markLocalEditActivity();
+    try {
+      const url = await uploadCmsImage(file);
+      handleUpdateRepresentative(id, 'image', url);
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 2500);
+    } catch (err) {
+      console.error('Error uploading representative image:', err);
+      showNotice('error', 'Error al subir la foto del representante.');
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
   const handleAddRepresentative = () => {
-    const current = content.representativesList || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().representativesList || [];
     const newRep = {
-      id: `rep-${Date.now()}`,
+      id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: 'Nuevo Representante',
       country: 'País / Región',
       flag: '🌐',
       role: 'Representante Regional Oficial',
       contact: '+1 800 000 0000',
+      image: '',
     };
     updateContent({ representativesList: [...current, newRep] });
   };
 
   const handleDeleteRepresentative = (id: string) => {
-    const current = content.representativesList || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().representativesList || [];
     updateContent({ representativesList: current.filter((r) => r.id !== id) });
   };
 
   const handleUpdateJudge = (id: string, field: string, val: string) => {
-    const current = content.judgesList || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().judgesList || [];
     const updated = current.map((j) => (j.id === id ? { ...j, [field]: val } : j));
     updateContent({ judgesList: updated });
   };
 
+  const handleJudgeImageUpload = async (id: string, file: File) => {
+    setUploadingField(`judge-${id}`);
+    markLocalEditActivity();
+    try {
+      const url = await uploadCmsImage(file);
+      handleUpdateJudge(id, 'image', url);
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 2500);
+    } catch (err) {
+      console.error('Error uploading judge image:', err);
+      showNotice('error', 'Error al subir la foto del juez.');
+    } finally {
+      setUploadingField(null);
+    }
+  };
+
   const handleAddJudge = () => {
-    const current = content.judgesList || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().judgesList || [];
     const newJudge = {
-      id: `judge-${Date.now()}`,
+      id: `judge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: 'Nuevo Juez Oficial',
       origin: 'País',
       specialty: 'Especialista Morfológico',
       experience: '10 años de trayectoria',
       badge: 'Juez Licenciado INBR',
+      image: '',
     };
     updateContent({ judgesList: [...current, newJudge] });
   };
 
   const handleDeleteJudge = (id: string) => {
-    const current = content.judgesList || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().judgesList || [];
     updateContent({ judgesList: current.filter((j) => j.id !== id) });
   };
 
   const handleUpdateBreedItem = (id: string, field: string, value: any) => {
-    const current = content.bullBreedsList || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().bullBreedsList || [];
     const updated = current.map((b) => (b.id === id ? { ...b, [field]: value } : b));
     updateContent({ bullBreedsList: updated });
   };
 
   const handleBreedImageUpload = async (id: string, file: File) => {
+    markLocalEditActivity();
     try {
       setUploadingField(`breed-${id}`);
       const uploadedUrl = await uploadCmsImage(file);
       handleUpdateBreedItem(id, 'image', uploadedUrl);
     } catch (err) {
       console.error('Error uploading breed image:', err);
+      showNotice('error', 'Error al subir la foto de la raza.');
     } finally {
       setUploadingField(null);
     }
   };
 
   const handleAddBreedItem = () => {
-    const current = content.bullBreedsList || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().bullBreedsList || [];
     const newBreed = {
-      id: `breed-${Date.now()}`,
+      id: `breed-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: 'Nueva Raza Oficial',
       category: 'bull' as const,
       subtitle: 'Subtítulo o Características',
@@ -252,7 +320,8 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
   };
 
   const handleDeleteBreedItem = (id: string) => {
-    const current = content.bullBreedsList || [];
+    markLocalEditActivity();
+    const current = getDynamicContent().bullBreedsList || [];
     updateContent({ bullBreedsList: current.filter((b) => b.id !== id) });
   };
 
@@ -266,7 +335,7 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
     setSaveSuccess(false);
 
     try {
-      await saveDynamicContentAsync(content);
+      await saveDynamicContentAsync(getDynamicContent());
       setSaveSuccess(true);
       addActivityLog({
         author: {
@@ -290,28 +359,27 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
       setTimeout(() => setSaveSuccess(false), 3500);
     } catch (err) {
       console.error('Error saving CMS to Supabase:', err);
-      alert('Error guardando en la base de datos de Supabase.');
+      showNotice('error', 'Error guardando en la base de datos de Supabase.');
     } finally {
       setIsSavingSupabase(false);
     }
   };
 
   const handleReset = () => {
-    if (confirm('¿Restablecer todos los textos e imágenes a los valores de fábrica oficiales?')) {
-      resetContent();
-      addActivityLog({
-        author: {
-          name: user?.name || 'Jonathan García',
-          role: user?.role || 'MASTER',
-          email: user?.email,
-        },
-        action: 'RESTABLECER_VALORES',
-        category: 'CMS',
-        fieldModified: 'Todos los campos CMS',
-        details: 'Restablecimiento a los valores de fábrica oficiales.',
-      });
-      alert('Contenido restablecido exitosamente.');
-    }
+    setConfirmReset(false);
+    resetContent();
+    addActivityLog({
+      author: {
+        name: user?.name || 'Jonathan García',
+        role: user?.role || 'MASTER',
+        email: user?.email,
+      },
+      action: 'RESTABLECER_VALORES',
+      category: 'CMS',
+      fieldModified: 'Todos los campos CMS',
+      details: 'Restablecimiento a los valores de fábrica oficiales.',
+    });
+    showNotice('success', 'Contenido restablecido exitosamente.');
   };
 
   // Only display floating bar if user is authenticated as MASTER!
@@ -677,7 +745,11 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                           <input
                             type="file"
                             accept="image/*"
-                            onChange={(e) => e.target.files?.[0] && handleImageUpload('siteLogoUrl', e.target.files[0])}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.currentTarget.value = '';
+                              if (file) handleImageUpload('siteLogoUrl', file);
+                            }}
                             className="hidden"
                           />
                         </label>
@@ -719,7 +791,11 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                           <input
                             type="file"
                             accept="image/*"
-                            onChange={(e) => e.target.files?.[0] && handleImageUpload('heroBannerUrl', e.target.files[0])}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.currentTarget.value = '';
+                              if (file) handleImageUpload('heroBannerUrl', file);
+                            }}
                             className="hidden"
                           />
                         </label>
@@ -840,8 +916,10 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                                 accept="image/*"
                                 className="hidden"
                                 onChange={(e) => {
-                                  if (e.target.files && e.target.files[0]) {
-                                    handleBreedImageUpload(breed.id, e.target.files[0]);
+                                  const file = e.target.files?.[0];
+                                  e.currentTarget.value = '';
+                                  if (file) {
+                                    handleBreedImageUpload(breed.id, file);
                                   }
                                 }}
                               />
@@ -1057,9 +1135,11 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                                   <input
                                     type="file"
                                     accept="image/*"
-                                    onChange={(e) =>
-                                      e.target.files?.[0] && handleExecutiveImageUpload(member.id, e.target.files[0])
-                                    }
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      e.currentTarget.value = '';
+                                      if (file) handleExecutiveImageUpload(member.id, file);
+                                    }}
                                     className="hidden"
                                   />
                                 </label>
@@ -1161,12 +1241,42 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                             key={rep.id}
                             className="p-3.5 rounded-2xl bg-[#090909] border border-neutral-800 hover:border-[#D4AF37]/60 transition-all grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center"
                           >
-                            <div className="md:col-span-1 text-center">
+                            <div className="md:col-span-2 flex items-center gap-2">
+                              <div className="relative shrink-0">
+                                {rep.image ? (
+                                  <img
+                                    src={rep.image}
+                                    alt={rep.name}
+                                    className="w-12 h-12 rounded-full object-cover border-2 border-[#D4AF37] bg-black"
+                                  />
+                                ) : (
+                                  <div className="w-12 h-12 rounded-full bg-neutral-900 border border-[#D4AF37]/40 flex items-center justify-center text-lg">
+                                    {rep.flag || '🌐'}
+                                  </div>
+                                )}
+                                <label className="absolute -bottom-1 -right-1 p-1 rounded-full bg-gold-gradient text-black cursor-pointer shadow hover:scale-110 transition-transform" title="Subir foto">
+                                  {uploadingField === `rep-${rep.id}` ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <UploadCloud className="w-3 h-3" />
+                                  )}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      e.currentTarget.value = '';
+                                      if (file) handleRepresentativeImageUpload(rep.id, file);
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                              </div>
                               <input
                                 type="text"
                                 value={rep.flag}
                                 onChange={(e) => handleUpdateRepresentative(rep.id, 'flag', e.target.value)}
-                                className="w-12 text-center text-xl bg-black border border-neutral-700 rounded-lg py-1"
+                                className="w-10 text-center text-lg bg-black border border-neutral-700 rounded-lg py-1"
                                 title="Bandera emoji"
                               />
                             </div>
@@ -1203,7 +1313,7 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                                 className="w-full px-2.5 py-1.5 rounded-lg bg-black border border-neutral-700 text-white text-xs font-mono"
                               />
                             </div>
-                            <div className="md:col-span-2 text-right">
+                            <div className="md:col-span-1 text-right">
                               <button
                                 type="button"
                                 onClick={() => handleDeleteRepresentative(rep.id)}
@@ -1247,6 +1357,38 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                             key={judge.id}
                             className="p-3.5 rounded-2xl bg-[#090909] border border-neutral-800 hover:border-[#D4AF37]/60 transition-all grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center"
                           >
+                            <div className="md:col-span-1 flex items-center justify-center">
+                              <div className="relative shrink-0">
+                                {judge.image ? (
+                                  <img
+                                    src={judge.image}
+                                    alt={judge.name}
+                                    className="w-12 h-12 rounded-full object-cover border-2 border-[#D4AF37] bg-black"
+                                  />
+                                ) : (
+                                  <div className="w-12 h-12 rounded-full bg-neutral-900 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37]">
+                                    <Award className="w-5 h-5" />
+                                  </div>
+                                )}
+                                <label className="absolute -bottom-1 -right-1 p-1 rounded-full bg-gold-gradient text-black cursor-pointer shadow hover:scale-110 transition-transform" title="Subir foto">
+                                  {uploadingField === `judge-${judge.id}` ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <UploadCloud className="w-3 h-3" />
+                                  )}
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0];
+                                      e.currentTarget.value = '';
+                                      if (file) handleJudgeImageUpload(judge.id, file);
+                                    }}
+                                    className="hidden"
+                                  />
+                                </label>
+                              </div>
+                            </div>
                             <div className="md:col-span-3">
                               <label className="text-[9px] font-mono text-neutral-400 uppercase font-bold block mb-0.5">
                                 Nombre del Juez:
@@ -1280,7 +1422,7 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                                 className="w-full px-2.5 py-1.5 rounded-lg bg-black border border-neutral-700 text-white text-xs font-mono"
                               />
                             </div>
-                            <div className="md:col-span-3">
+                            <div className="md:col-span-2">
                               <label className="text-[9px] font-mono text-neutral-400 uppercase font-bold block mb-0.5">
                                 Insignia / Rango:
                               </label>
@@ -1359,7 +1501,11 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                         <input
                           type="file"
                           accept="image/*"
-                          onChange={(e) => e.target.files?.[0] && handleImageUpload('hallOfFamePhoto1', e.target.files[0])}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.currentTarget.value = '';
+                            if (file) handleImageUpload('hallOfFamePhoto1', file);
+                          }}
                           className="hidden"
                         />
                       </label>
@@ -1375,7 +1521,11 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                         <input
                           type="file"
                           accept="image/*"
-                          onChange={(e) => e.target.files?.[0] && handleImageUpload('hallOfFamePhoto2', e.target.files[0])}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.currentTarget.value = '';
+                            if (file) handleImageUpload('hallOfFamePhoto2', file);
+                          }}
                           className="hidden"
                         />
                       </label>
@@ -1438,7 +1588,11 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                         <input
                           type="file"
                           accept="image/*"
-                          onChange={(e) => e.target.files?.[0] && handleImageUpload('eventsBannerUrl', e.target.files[0])}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.currentTarget.value = '';
+                            if (file) handleImageUpload('eventsBannerUrl', file);
+                          }}
                           className="hidden"
                         />
                       </label>
@@ -1546,15 +1700,53 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
               )}
             </div>
 
+            {/* Status Notice */}
+            {statusNotice && (
+              <div
+                className={`mx-4 mt-3 px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center justify-between ${
+                  statusNotice.type === 'error'
+                    ? 'bg-rose-950/70 border-rose-700 text-rose-200'
+                    : statusNotice.type === 'success'
+                    ? 'bg-emerald-950/70 border-emerald-700 text-emerald-200'
+                    : 'bg-amber-950/70 border-amber-700 text-amber-200'
+                }`}
+              >
+                <span>{statusNotice.text}</span>
+                <button type="button" onClick={() => setStatusNotice(null)} className="ml-2 opacity-75 hover:opacity-100">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Footer Actions */}
             <div className="p-4 bg-[#110F0A] border-t border-neutral-800 flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={handleReset}
-                className="px-3.5 py-2 rounded-xl bg-neutral-900 border border-neutral-700 text-xs font-bold text-neutral-300 hover:text-white"
-              >
-                Restablecer Fábrica
-              </button>
+              {confirmReset ? (
+                <div className="flex items-center gap-2 bg-rose-950/50 border border-rose-700 rounded-xl px-3 py-1.5">
+                  <span className="text-xs text-rose-200 font-bold">¿Restablecer valores de fábrica?</span>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-black hover:bg-rose-500"
+                  >
+                    Sí
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="px-2.5 py-1 rounded-lg bg-neutral-800 text-neutral-300 text-xs font-bold hover:text-white"
+                  >
+                    No
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(true)}
+                  className="px-3.5 py-2 rounded-xl bg-neutral-900 border border-neutral-700 text-xs font-bold text-neutral-300 hover:text-white"
+                >
+                  Restablecer Fábrica
+                </button>
+              )}
 
               <div className="flex items-center gap-3">
                 <button

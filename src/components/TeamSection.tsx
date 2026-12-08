@@ -7,14 +7,14 @@ import {
   ExecutiveTeamMember, 
   TeamRepresentative, 
   TeamJudge, 
-  uploadCmsImage 
+  uploadCmsImage,
+  markLocalEditActivity
 } from '../utils/dynamicContent';
 import { 
   Users, 
   Award, 
   Shield, 
   MapPin, 
-  Star, 
   Edit3, 
   Plus, 
   Settings, 
@@ -24,8 +24,8 @@ import {
   Trash2, 
   Camera, 
   UploadCloud, 
-  X, 
-  Check 
+  Check,
+  Loader2
 } from 'lucide-react';
 
 interface TeamSectionProps {
@@ -48,9 +48,21 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
   const effectiveEditMode = isMaster && isEditMode;
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [savedMemberId, setSavedMemberId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [uploadingKeys, setUploadingKeys] = useState<Record<string, boolean>>({});
   const [lastSavedTime, setLastSavedTime] = useState<string | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState<{ url: string; name: string; title: string } | null>(null);
-  const autosaveTimerRef = useRef<any>(null);
+
+  const latestExecRef = useRef<ExecutiveTeamMember[]>(execTeam);
+  const latestRepRef = useRef<TeamRepresentative[]>(repList);
+  const latestJudgRef = useRef<TeamJudge[]>(judgList);
+  const dirtyRef = useRef<{ exec: boolean; rep: boolean; judg: boolean }>({
+    exec: false,
+    rep: false,
+    judg: false,
+  });
+  const uploadingCountRef = useRef<number>(0);
+  const autosaveTimersRef = useRef<{ exec?: any; rep?: any; judg?: any }>({});
 
   useEffect(() => {
     if (!isMaster && isEditMode) {
@@ -58,67 +70,98 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
     }
   }, [isMaster, isEditMode]);
 
-  // Keep in sync when content updates from Supabase or storage
   useEffect(() => {
-    if (content.executiveTeam && content.executiveTeam.length > 0) {
+    return () => {
+      if (autosaveTimersRef.current.exec) clearTimeout(autosaveTimersRef.current.exec);
+      if (autosaveTimersRef.current.rep) clearTimeout(autosaveTimersRef.current.rep);
+      if (autosaveTimersRef.current.judg) clearTimeout(autosaveTimersRef.current.judg);
+    };
+  }, []);
+
+  // Keep in sync when content updates from Supabase, without overwriting active local edits/uploads
+  useEffect(() => {
+    if (uploadingCountRef.current > 0) return;
+    if (!dirtyRef.current.exec && content.executiveTeam && content.executiveTeam.length > 0) {
+      latestExecRef.current = content.executiveTeam;
       setExecTeam(content.executiveTeam);
     }
-    if (content.representativesList && content.representativesList.length > 0) {
+    if (!dirtyRef.current.rep && content.representativesList && content.representativesList.length > 0) {
+      latestRepRef.current = content.representativesList;
       setRepList(content.representativesList);
     }
-    if (content.judgesList && content.judgesList.length > 0) {
+    if (!dirtyRef.current.judg && content.judgesList && content.judgesList.length > 0) {
+      latestJudgRef.current = content.judgesList;
       setJudgList(content.judgesList);
     }
   }, [content.executiveTeam, content.representativesList, content.judgesList]);
 
-  // AUTOSAVE function to Supabase (Master only)
-  const triggerAutosave = (
-    nextExec: ExecutiveTeamMember[] = execTeam,
-    nextRep: TeamRepresentative[] = repList,
-    nextJudg: TeamJudge[] = judgList
+  // Isolated per-category autosave so editing 1 tab never overwrites the other 2 tabs
+  const scheduleCategorySave = (
+    category: 'exec' | 'rep' | 'judg',
+    immediate: boolean = false
   ) => {
     if (!isMaster) return;
+    markLocalEditActivity();
+    dirtyRef.current[category] = true;
     setSaveStatus('saving');
-    if (autosaveTimerRef.current) {
-      clearTimeout(autosaveTimerRef.current);
+
+    if (autosaveTimersRef.current[category]) {
+      clearTimeout(autosaveTimersRef.current[category]);
     }
 
-    autosaveTimerRef.current = setTimeout(async () => {
-      const res = await syncTeamToSupabase({
-        executiveTeam: nextExec,
-        representativesList: nextRep,
-        judgesList: nextJudg,
-      });
+    const flush = async () => {
+      const payload =
+        category === 'exec'
+          ? { executiveTeam: latestExecRef.current }
+          : category === 'rep'
+          ? { representativesList: latestRepRef.current }
+          : { judgesList: latestJudgRef.current };
 
+      const res = await syncTeamToSupabase(payload);
       if (res.success) {
+        dirtyRef.current[category] = false;
         setSaveStatus('saved');
         setLastSavedTime(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-        setTimeout(() => setSaveStatus('idle'), 3000);
+        setTimeout(() => setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev)), 3000);
       } else {
         setSaveStatus('error');
       }
-    }, 700);
+    };
+
+    if (immediate) {
+      flush();
+    } else {
+      autosaveTimersRef.current[category] = setTimeout(flush, 700);
+    }
   };
 
-  // Manual save for a single member
+  // Manual save for a single member (only saves active tab category)
   const handleSaveSingleMember = async (id: string) => {
     if (!isMaster) return;
     setSavedMemberId(id);
     setSaveStatus('saving');
-    const res = await syncTeamToSupabase({
-      executiveTeam: execTeam,
-      representativesList: repList,
-      judgesList: judgList,
-    });
+    const category = activeTab === 'executive' ? 'exec' : activeTab === 'representatives' ? 'rep' : 'judg';
+    if (autosaveTimersRef.current[category]) clearTimeout(autosaveTimersRef.current[category]);
+
+    const payload =
+      category === 'exec'
+        ? { executiveTeam: latestExecRef.current }
+        : category === 'rep'
+        ? { representativesList: latestRepRef.current }
+        : { judgesList: latestJudgRef.current };
+
+    const res = await syncTeamToSupabase(payload);
 
     if (res.success) {
+      dirtyRef.current[category] = false;
       setSaveStatus('saved');
       setLastSavedTime(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
       setTimeout(() => {
         setSavedMemberId(null);
-        setSaveStatus('idle');
+        setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev));
       }, 2500);
     } else {
+      setSavedMemberId(null);
       setSaveStatus('error');
     }
   };
@@ -127,54 +170,62 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
   const handleSaveAll = async () => {
     if (!isMaster) return;
     setSaveStatus('saving');
+    if (autosaveTimersRef.current.exec) clearTimeout(autosaveTimersRef.current.exec);
+    if (autosaveTimersRef.current.rep) clearTimeout(autosaveTimersRef.current.rep);
+    if (autosaveTimersRef.current.judg) clearTimeout(autosaveTimersRef.current.judg);
+
     const res = await syncTeamToSupabase({
-      executiveTeam: execTeam,
-      representativesList: repList,
-      judgesList: judgList,
+      executiveTeam: latestExecRef.current,
+      representativesList: latestRepRef.current,
+      judgesList: latestJudgRef.current,
     });
 
     if (res.success) {
+      dirtyRef.current = { exec: false, rep: false, judg: false };
       setSaveStatus('saved');
       setLastSavedTime(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      setTimeout(() => setSaveStatus('idle'), 3500);
+      setTimeout(() => setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev)), 3500);
     } else {
       setSaveStatus('error');
-      alert('Error al guardar en Supabase. Verifica tu conexión.');
     }
   };
 
   // Executive team management
   const handleAddExecutive = () => {
     const newMember: ExecutiveTeamMember = {
-      id: `exec-${Date.now()}`,
+      id: `exec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: 'Nuevo Miembro Directivo',
       title: 'Cargo Directivo',
       badge: 'Dirección & Liderazgo',
       image: '',
     };
-    const next = [...execTeam, newMember];
+    const next = [...latestExecRef.current, newMember];
+    latestExecRef.current = next;
     setExecTeam(next);
-    triggerAutosave(next, repList, judgList);
+    scheduleCategorySave('exec', true);
   };
 
-  const handleUpdateExecutive = (id: string, patch: Partial<ExecutiveTeamMember>) => {
-    const next = execTeam.map((m) => (m.id === id ? { ...m, ...patch } : m));
+  const handleUpdateExecutive = (id: string, patch: Partial<ExecutiveTeamMember>, immediate: boolean = false) => {
+    const next = latestExecRef.current.map((m) => (m.id === id ? { ...m, ...patch } : m));
+    latestExecRef.current = next;
     setExecTeam(next);
-    triggerAutosave(next, repList, judgList);
+    scheduleCategorySave('exec', immediate);
   };
 
   const handleDeleteExecutive = (id: string) => {
-    if (confirm('¿Eliminar este directivo del equipo?')) {
-      const next = execTeam.filter((m) => m.id !== id);
-      setExecTeam(next);
-      triggerAutosave(next, repList, judgList);
-    }
+    if (latestExecRef.current.length <= 1) return;
+    const next = latestExecRef.current.filter((m) => m.id !== id);
+    latestExecRef.current = next;
+    setExecTeam(next);
+    setConfirmDeleteId(null);
+    scheduleCategorySave('exec', true);
   };
 
   // Representatives management
   const handleAddRepresentative = () => {
+    const suffix = Math.random().toString(36).slice(2, 6);
     const newRep: TeamRepresentative = {
-      id: `rep-${Date.now()}`,
+      id: `rep-${Date.now()}-${suffix}`,
       name: 'Nuevo Representante',
       country: 'México / USA',
       flag: '🇲🇽',
@@ -182,29 +233,32 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
       contact: '+52 998 000 0000',
       image: '',
     };
-    const next = [...repList, newRep];
+    const next = [...latestRepRef.current, newRep];
+    latestRepRef.current = next;
     setRepList(next);
-    triggerAutosave(execTeam, next, judgList);
+    scheduleCategorySave('rep', true);
   };
 
-  const handleUpdateRepresentative = (id: string, patch: Partial<TeamRepresentative>) => {
-    const next = repList.map((r) => (r.id === id ? { ...r, ...patch } : r));
+  const handleUpdateRepresentative = (id: string, patch: Partial<TeamRepresentative>, immediate: boolean = false) => {
+    const next = latestRepRef.current.map((r) => (r.id === id ? { ...r, ...patch } : r));
+    latestRepRef.current = next;
     setRepList(next);
-    triggerAutosave(execTeam, next, judgList);
+    scheduleCategorySave('rep', immediate);
   };
 
   const handleDeleteRepresentative = (id: string) => {
-    if (confirm('¿Eliminar este representante?')) {
-      const next = repList.filter((r) => r.id !== id);
-      setRepList(next);
-      triggerAutosave(execTeam, next, judgList);
-    }
+    if (latestRepRef.current.length <= 1) return;
+    const next = latestRepRef.current.filter((r) => r.id !== id);
+    latestRepRef.current = next;
+    setRepList(next);
+    setConfirmDeleteId(null);
+    scheduleCategorySave('rep', true);
   };
 
   // Judges management
   const handleAddJudge = () => {
     const newJudge: TeamJudge = {
-      id: `judge-${Date.now()}`,
+      id: `judge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: 'Nuevo Juez Calificado',
       origin: 'México',
       specialty: 'Conformación Bull & Molosos',
@@ -212,35 +266,54 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
       badge: 'Juez Licenciado INBR',
       image: '',
     };
-    const next = [...judgList, newJudge];
+    const next = [...latestJudgRef.current, newJudge];
+    latestJudgRef.current = next;
     setJudgList(next);
-    triggerAutosave(execTeam, repList, next);
+    scheduleCategorySave('judg', true);
   };
 
-  const handleUpdateJudge = (id: string, patch: Partial<TeamJudge>) => {
-    const next = judgList.map((j) => (j.id === id ? { ...j, ...patch } : j));
+  const handleUpdateJudge = (id: string, patch: Partial<TeamJudge>, immediate: boolean = false) => {
+    const next = latestJudgRef.current.map((j) => (j.id === id ? { ...j, ...patch } : j));
+    latestJudgRef.current = next;
     setJudgList(next);
-    triggerAutosave(execTeam, repList, next);
+    scheduleCategorySave('judg', immediate);
   };
 
   const handleDeleteJudge = (id: string) => {
-    if (confirm('¿Eliminar este juez de la lista?')) {
-      const next = judgList.filter((j) => j.id !== id);
-      setJudgList(next);
-      triggerAutosave(execTeam, repList, next);
-    }
+    if (latestJudgRef.current.length <= 1) return;
+    const next = latestJudgRef.current.filter((j) => j.id !== id);
+    latestJudgRef.current = next;
+    setJudgList(next);
+    setConfirmDeleteId(null);
+    scheduleCategorySave('judg', true);
   };
 
-  // Handle photo upload directly (Master only)
+  // Handle photo upload directly (Master only) using live refs so concurrent edits never clobber
   const handleUploadPhoto = async (type: 'exec' | 'rep' | 'judg', id: string, file: File) => {
     if (!isMaster) return;
+    const key = `${type}-${id}`;
+    uploadingCountRef.current += 1;
+    setUploadingKeys((prev) => ({ ...prev, [key]: true }));
+    markLocalEditActivity();
     try {
       const url = await uploadCmsImage(file);
-      if (type === 'exec') handleUpdateExecutive(id, { image: url });
-      if (type === 'rep') handleUpdateRepresentative(id, { image: url });
-      if (type === 'judg') handleUpdateJudge(id, { image: url });
+      if (!url) {
+        setSaveStatus('error');
+        return;
+      }
+      if (type === 'exec') handleUpdateExecutive(id, { image: url }, true);
+      if (type === 'rep') handleUpdateRepresentative(id, { image: url }, true);
+      if (type === 'judg') handleUpdateJudge(id, { image: url }, true);
     } catch (e) {
       console.error('Error uploading photo:', e);
+      setSaveStatus('error');
+    } finally {
+      uploadingCountRef.current = Math.max(0, uploadingCountRef.current - 1);
+      setUploadingKeys((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
     }
   };
 
@@ -285,7 +358,7 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
         </div>
       )}
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8" data-no-dom-override="true">
         {/* Section Header */}
         <div className="text-center max-w-3xl mx-auto mb-10">
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#18150f] border border-[#C9A86A]/40 mb-4 shadow-sm">
@@ -470,14 +543,34 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
               >
                 {/* Delete button if in edit mode */}
                 {effectiveEditMode && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteExecutive(member.id)}
-                    className="absolute top-3 right-3 p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors"
-                    title="Eliminar directivo"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  confirmDeleteId === member.id ? (
+                    <div className="absolute top-2.5 right-2.5 flex items-center gap-1 bg-rose-950 border border-rose-700 rounded-lg px-2 py-1 z-10">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteExecutive(member.id)}
+                        className="text-[10px] font-bold text-rose-200 hover:text-white cursor-pointer"
+                      >
+                        Sí
+                      </button>
+                      <span className="text-rose-700">|</span>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="text-[10px] text-neutral-300 hover:text-white cursor-pointer"
+                      >
+                        No
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(member.id)}
+                      className="absolute top-3 right-3 p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
+                      title="Eliminar directivo"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )
                 )}
 
                 {/* Foto con opción de ampliación o cambio */}
@@ -502,15 +595,27 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
 
                   {effectiveEditMode ? (
                     <label className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-gold-gradient text-black text-[10px] font-bold shadow-md cursor-pointer hover:brightness-110 flex items-center gap-1 whitespace-nowrap">
-                      <UploadCloud className="w-3 h-3 text-black" />
-                      <span>Subir Foto</span>
+                      {uploadingKeys[`exec-${member.id}`] ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin text-black" />
+                          <span>Subiendo...</span>
+                        </>
+                      ) : (
+                        <>
+                          <UploadCloud className="w-3 h-3 text-black" />
+                          <span>Subir Foto</span>
+                        </>
+                      )}
                       <input
                         type="file"
                         accept="image/*"
                         className="hidden"
+                        disabled={Boolean(uploadingKeys[`exec-${member.id}`])}
                         onChange={(e) => {
-                          if (e.target.files && e.target.files[0]) {
-                            handleUploadPhoto('exec', member.id, e.target.files[0]);
+                          const file = e.target.files?.[0];
+                          e.currentTarget.value = '';
+                          if (file) {
+                            handleUploadPhoto('exec', member.id, file);
                           }
                         }}
                       />
@@ -604,14 +709,34 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                   }`}
                 >
                   {effectiveEditMode && (
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteRepresentative(rep.id)}
-                      className="absolute top-3 right-3 p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors"
-                      title="Eliminar representante"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    confirmDeleteId === rep.id ? (
+                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1 bg-rose-950 border border-rose-700 rounded-lg px-2 py-1 z-10">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRepresentative(rep.id)}
+                          className="text-[10px] font-bold text-rose-200 hover:text-white cursor-pointer"
+                        >
+                          Sí
+                        </button>
+                        <span className="text-rose-700">|</span>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="text-[10px] text-neutral-300 hover:text-white cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(rep.id)}
+                        className="absolute top-3 right-3 p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
+                        title="Eliminar representante"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )
                   )}
 
                   <div className="relative mb-4">
@@ -630,15 +755,27 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
 
                     {effectiveEditMode ? (
                       <label className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-gold-gradient text-black text-[10px] font-bold shadow-md cursor-pointer hover:brightness-110 flex items-center gap-1 whitespace-nowrap">
-                        <UploadCloud className="w-3 h-3 text-black" />
-                        <span>Subir Foto</span>
+                        {uploadingKeys[`rep-${rep.id}`] ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin text-black" />
+                            <span>Subiendo...</span>
+                          </>
+                        ) : (
+                          <>
+                            <UploadCloud className="w-3 h-3 text-black" />
+                            <span>Subir Foto</span>
+                          </>
+                        )}
                         <input
                           type="file"
                           accept="image/*"
                           className="hidden"
+                          disabled={Boolean(uploadingKeys[`rep-${rep.id}`])}
                           onChange={(e) => {
-                            if (e.target.files && e.target.files[0]) {
-                              handleUploadPhoto('rep', rep.id, e.target.files[0]);
+                            const file = e.target.files?.[0];
+                            e.currentTarget.value = '';
+                            if (file) {
+                              handleUploadPhoto('rep', rep.id, file);
                             }
                           }}
                         />
@@ -757,14 +894,34 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
                     }`}
                   >
                     {effectiveEditMode && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteJudge(judge.id)}
-                        className="absolute top-3 right-3 p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors"
-                        title="Eliminar juez"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                      confirmDeleteId === judge.id ? (
+                        <div className="absolute top-2.5 right-2.5 flex items-center gap-1 bg-rose-950 border border-rose-700 rounded-lg px-2 py-1 z-10">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteJudge(judge.id)}
+                            className="text-[10px] font-bold text-rose-200 hover:text-white cursor-pointer"
+                          >
+                            Sí
+                          </button>
+                          <span className="text-rose-700">|</span>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="text-[10px] text-neutral-300 hover:text-white cursor-pointer"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(judge.id)}
+                          className="absolute top-3 right-3 p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-950/40 transition-colors cursor-pointer"
+                          title="Eliminar juez"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )
                     )}
 
                     <div className="w-full">
@@ -783,15 +940,27 @@ export const TeamSection: React.FC<TeamSectionProps> = ({ onOpenAdminPanel }) =>
 
                         {effectiveEditMode ? (
                           <label className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-gold-gradient text-black text-[10px] font-bold shadow-md cursor-pointer hover:brightness-110 flex items-center gap-1 whitespace-nowrap">
-                            <UploadCloud className="w-3 h-3 text-black" />
-                            <span>Subir Foto</span>
+                            {uploadingKeys[`judg-${judge.id}`] ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin text-black" />
+                                <span>Subiendo...</span>
+                              </>
+                            ) : (
+                              <>
+                                <UploadCloud className="w-3 h-3 text-black" />
+                                <span>Subir Foto</span>
+                              </>
+                            )}
                             <input
                               type="file"
                               accept="image/*"
                               className="hidden"
+                              disabled={Boolean(uploadingKeys[`judg-${judge.id}`])}
                               onChange={(e) => {
-                                if (e.target.files && e.target.files[0]) {
-                                handleUploadPhoto('judg', judge.id, e.target.files[0]);
+                                const file = e.target.files?.[0];
+                                e.currentTarget.value = '';
+                                if (file) {
+                                  handleUploadPhoto('judg', judge.id, file);
                                 }
                               }}
                             />

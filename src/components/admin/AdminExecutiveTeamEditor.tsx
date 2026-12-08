@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { ShieldCheck, Plus, Trash2, Camera, UploadCloud, Users, Award, Save, CheckCircle2 } from 'lucide-react';
-import { ExecutiveTeamMember, uploadCmsImage, syncTeamToSupabase } from '../../utils/dynamicContent';
+import { ShieldCheck, Plus, Trash2, Camera, UploadCloud, Save, CheckCircle2, Loader2 } from 'lucide-react';
+import { ExecutiveTeamMember, uploadCmsImage, syncTeamToSupabase, markLocalEditActivity } from '../../utils/dynamicContent';
 
 interface AdminExecutiveTeamEditorProps {
   isAdmin: boolean;
@@ -8,49 +8,85 @@ interface AdminExecutiveTeamEditorProps {
   onChange: (updated: ExecutiveTeamMember[]) => void;
 }
 
+function ensureUniqueExecIds(list: ExecutiveTeamMember[]): ExecutiveTeamMember[] {
+  const seen = new Set<string>();
+  return list.map((item, idx) => {
+    let candidate = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `exec-${idx + 1}`;
+    if (seen.has(candidate)) {
+      let suffix = idx + 1;
+      while (seen.has(`${candidate}-${suffix}`)) suffix++;
+      candidate = `${candidate}-${suffix}`;
+    }
+    seen.add(candidate);
+    return candidate === item.id ? item : { ...item, id: candidate };
+  });
+}
+
 export const AdminExecutiveTeamEditor: React.FC<AdminExecutiveTeamEditorProps> = ({
   isAdmin,
   members,
   onChange,
 }) => {
-  const [localList, setLocalList] = useState<ExecutiveTeamMember[]>(members);
+  const [localList, setLocalList] = useState<ExecutiveTeamMember[]>(() => ensureUniqueExecIds(members));
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [savedId, setSavedId] = useState<string | null>(null);
   const [lastSaved, setLastSaved] = useState<string | null>(null);
+  const [uploadingIds, setUploadingIds] = useState<Record<string, boolean>>({});
+
+  const latestListRef = useRef<ExecutiveTeamMember[]>(localList);
   const debounceRef = useRef<any>(null);
+  const isDirtyRef = useRef<boolean>(false);
+  const uploadingCountRef = useRef<number>(0);
+  const editVersionRef = useRef<number>(0);
 
   useEffect(() => {
-    setLocalList(members);
+    if (isDirtyRef.current || uploadingCountRef.current > 0) return;
+    const normalized = ensureUniqueExecIds(members);
+    latestListRef.current = normalized;
+    setLocalList(normalized);
   }, [members]);
 
-  const commitChanges = (updated: ExecutiveTeamMember[], immediate: boolean = false) => {
-    setLocalList(updated);
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, []);
+
+  const persistSnapshot = async (snapshot: ExecutiveTeamMember[], version: number) => {
+    onChange(snapshot);
+    const res = await syncTeamToSupabase({ executiveTeam: snapshot });
+    if (version !== editVersionRef.current) return;
+    if (res.success) {
+      isDirtyRef.current = false;
+      setSaveStatus('saved');
+      setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setTimeout(() => setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev)), 3000);
+    } else {
+      setSaveStatus('error');
+    }
+  };
+
+  const applyUpdate = (
+    updater: (prev: ExecutiveTeamMember[]) => ExecutiveTeamMember[],
+    immediate: boolean = false
+  ) => {
+    markLocalEditActivity();
+    isDirtyRef.current = true;
+    editVersionRef.current += 1;
+    const version = editVersionRef.current;
+
+    const next = ensureUniqueExecIds(updater(latestListRef.current));
+    latestListRef.current = next;
+    setLocalList(next);
     setSaveStatus('saving');
+
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    
+
     if (immediate) {
-      onChange(updated);
-      syncTeamToSupabase({ executiveTeam: updated }).then((res) => {
-        if (res.success) {
-          setSaveStatus('saved');
-          setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-          setTimeout(() => setSaveStatus('idle'), 3000);
-        } else {
-          setSaveStatus('error');
-        }
-      });
+      persistSnapshot(next, version);
     } else {
       debounceRef.current = setTimeout(() => {
-        onChange(updated);
-        syncTeamToSupabase({ executiveTeam: updated }).then((res) => {
-          if (res.success) {
-            setSaveStatus('saved');
-            setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-            setTimeout(() => setSaveStatus('idle'), 3000);
-          } else {
-            setSaveStatus('error');
-          }
-        });
+        persistSnapshot(latestListRef.current, editVersionRef.current);
       }, 600);
     }
   };
@@ -58,69 +94,95 @@ export const AdminExecutiveTeamEditor: React.FC<AdminExecutiveTeamEditorProps> =
   const handleAddMember = () => {
     if (!isAdmin) return;
     const newMember: ExecutiveTeamMember = {
-      id: `exec-${Date.now()}`,
+      id: `exec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: 'Nuevo Miembro Directivo',
       title: 'Cargo Directivo',
       badge: 'Dirección & Liderazgo',
       image: '',
     };
-    commitChanges([...localList, newMember], true);
+    applyUpdate((prev) => [...prev, newMember], true);
   };
 
   const handleUpdate = (id: string, patch: Partial<ExecutiveTeamMember>) => {
     if (!isAdmin) return;
-    const updated = localList.map((m) => (m.id === id ? { ...m, ...patch } : m));
-    commitChanges(updated, false);
+    applyUpdate((prev) => prev.map((m) => (m.id === id ? { ...m, ...patch } : m)), false);
   };
 
   const handleDelete = (id: string) => {
     if (!isAdmin) return;
-    if (localList.length <= 1) {
+    if (latestListRef.current.length <= 1) {
       return;
     }
-    const updated = localList.filter((m) => m.id !== id);
-    commitChanges(updated, true);
+    applyUpdate((prev) => prev.filter((m) => m.id !== id), true);
   };
 
   const handleImageUpload = async (id: string, file: File) => {
     if (!isAdmin) return;
+    uploadingCountRef.current += 1;
+    setUploadingIds((prev) => ({ ...prev, [id]: true }));
+    markLocalEditActivity();
     try {
       const url = await uploadCmsImage(file);
-      const updated = localList.map((m) => (m.id === id ? { ...m, image: url } : m));
-      commitChanges(updated, true);
+      if (url) {
+        applyUpdate((prev) => prev.map((m) => (m.id === id ? { ...m, image: url } : m)), true);
+      } else {
+        setSaveStatus('error');
+      }
     } catch (e) {
       console.error(e);
+      setSaveStatus('error');
+    } finally {
+      uploadingCountRef.current = Math.max(0, uploadingCountRef.current - 1);
+      setUploadingIds((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
     }
   };
 
   const handleSaveSingleMember = async (id: string) => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
     setSavedId(id);
     setSaveStatus('saving');
-    onChange(localList);
-    const res = await syncTeamToSupabase({ executiveTeam: localList });
-    if (res.success) {
-      setSaveStatus('saved');
-      setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      setTimeout(() => {
+    editVersionRef.current += 1;
+    const version = editVersionRef.current;
+    const snapshot = latestListRef.current;
+    onChange(snapshot);
+    const res = await syncTeamToSupabase({ executiveTeam: snapshot });
+    if (version === editVersionRef.current) {
+      if (res.success) {
+        isDirtyRef.current = false;
+        setSaveStatus('saved');
+        setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        setTimeout(() => {
+          setSavedId(null);
+          setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev));
+        }, 2500);
+      } else {
         setSavedId(null);
-        setSaveStatus('idle');
-      }, 2500);
-    } else {
-      setSaveStatus('error');
+        setSaveStatus('error');
+      }
     }
   };
 
   const handleSaveAll = async () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
     setSaveStatus('saving');
-    onChange(localList);
-    const res = await syncTeamToSupabase({ executiveTeam: localList });
-    if (res.success) {
-      setSaveStatus('saved');
-      setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      setTimeout(() => setSaveStatus('idle'), 3500);
-    } else {
-      setSaveStatus('error');
-      alert('Error al guardar en Supabase. Verifica tu conexión.');
+    editVersionRef.current += 1;
+    const version = editVersionRef.current;
+    const snapshot = latestListRef.current;
+    onChange(snapshot);
+    const res = await syncTeamToSupabase({ executiveTeam: snapshot });
+    if (version === editVersionRef.current) {
+      if (res.success) {
+        isDirtyRef.current = false;
+        setSaveStatus('saved');
+        setLastSaved(new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        setTimeout(() => setSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev)), 3500);
+      } else {
+        setSaveStatus('error');
+      }
     }
   };
 
@@ -233,15 +295,27 @@ export const AdminExecutiveTeamEditor: React.FC<AdminExecutiveTeamEditorProps> =
               {isAdmin ? (
                 <div className="flex-1 space-y-1.5">
                   <label className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1F1A10] border border-[#D4AF37]/60 text-[#FFE885] text-[10px] font-bold hover:bg-gold-gradient hover:text-black cursor-pointer transition-all">
-                    <UploadCloud className="w-3 h-3" />
-                    <span>{member.image ? 'Cambiar Foto' : 'Subir Foto'}</span>
+                    {uploadingIds[member.id] ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Subiendo...</span>
+                      </>
+                    ) : (
+                      <>
+                        <UploadCloud className="w-3 h-3" />
+                        <span>{member.image ? 'Cambiar Foto' : 'Subir Foto'}</span>
+                      </>
+                    )}
                     <input
                       type="file"
                       accept="image/*"
                       className="hidden"
+                      disabled={Boolean(uploadingIds[member.id])}
                       onChange={(e) => {
-                        if (e.target.files && e.target.files[0]) {
-                          handleImageUpload(member.id, e.target.files[0]);
+                        const file = e.target.files?.[0];
+                        e.currentTarget.value = '';
+                        if (file) {
+                          handleImageUpload(member.id, file);
                         }
                       }}
                     />
@@ -250,7 +324,7 @@ export const AdminExecutiveTeamEditor: React.FC<AdminExecutiveTeamEditorProps> =
                   {member.image && (
                     <button
                       type="button"
-                      onClick={() => handleUpdate(member.id, { image: '' })}
+                      onClick={() => applyUpdate((prev) => prev.map((m) => (m.id === member.id ? { ...m, image: '' } : m)), true)}
                       className="w-full text-center text-[10px] text-neutral-500 hover:text-rose-400 py-0.5 cursor-pointer"
                     >
                       Quitar foto

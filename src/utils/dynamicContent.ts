@@ -1132,6 +1132,7 @@ function isIgnoredAdminElement(el: Element): boolean {
     el.closest('.fixed.inset-0.z-50') ||
       el.closest('#admin-modal-container') ||
       el.closest('#cms-inline-editor') ||
+      el.closest('[data-no-dom-override="true"]') ||
       el.classList.contains('no-print')
   );
 }
@@ -1148,6 +1149,8 @@ export function assignDeterministicDomIds(): void {
     let counter = 0;
     candidates.forEach((el) => {
       if (isIgnoredAdminElement(el)) return;
+      // Never assign positional dom_* IDs inside dynamic #equipo cards
+      if (el.closest('#equipo') && !el.getAttribute('data-cms-key')) return;
       const rawText = el.textContent?.trim() || '';
       if (!rawText || rawText.length < 3) return;
       counter++;
@@ -1162,7 +1165,7 @@ export function assignDeterministicDomIds(): void {
 
 export function applyCustomTextOverridesToDom(overrides?: Record<string, string>) {
   if (typeof document === 'undefined' || !overrides) return;
-  const entries = Object.entries(overrides);
+  const entries = Object.entries(overrides).filter(([key]) => !/^dom_equipo_/i.test(key));
   if (entries.length === 0) return;
 
   // Ensure all public DOM elements have deterministic data-dom-id attributes on clean sessions/mobile
@@ -1173,14 +1176,14 @@ export function applyCustomTextOverridesToDom(overrides?: Record<string, string>
     try {
       // 1. Selector by data-cms-key or data-dom-id
       const el = document.querySelector(`[data-cms-key="${key}"], [data-dom-id="${key}"]`);
-      if (el && !isIgnoredAdminElement(el) && el.textContent !== val) {
+      if (el && !isIgnoredAdminElement(el) && !(el.closest('#equipo') && !el.getAttribute('data-cms-key')) && el.textContent !== val) {
         el.textContent = val;
         return;
       }
       // 2. CSS selector if valid
       if (key.startsWith('#') || key.startsWith('.')) {
         const elSel = document.querySelector(key);
-        if (elSel && !isIgnoredAdminElement(elSel) && elSel.textContent !== val) {
+        if (elSel && !isIgnoredAdminElement(elSel) && !(elSel.closest('#equipo') && !elSel.getAttribute('data-cms-key')) && elSel.textContent !== val) {
           elSel.textContent = val;
         }
       }
@@ -1351,9 +1354,34 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
       .replace(/Extreme\s*Pocket/gi, 'Micro Bully');
   };
 
-  const execList = Array.isArray(config.executiveTeam) ? config.executiveTeam : DEFAULT_DYNAMIC_CONTENT.executiveTeam;
-  const repList = Array.isArray(config.representativesList) ? config.representativesList : DEFAULT_DYNAMIC_CONTENT.representativesList;
-  const judList = Array.isArray(config.judgesList) ? config.judgesList : DEFAULT_DYNAMIC_CONTENT.judgesList;
+  const ensureUniqueTeamIds = <T extends { id?: string }>(list: T[], prefix: string): T[] => {
+    const seen = new Set<string>();
+    return list.map((item, idx) => {
+      let candidate = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `${prefix}-${idx + 1}`;
+      if (seen.has(candidate)) {
+        let suffix = idx + 1;
+        while (seen.has(`${candidate}-${suffix}`)) {
+          suffix++;
+        }
+        candidate = `${candidate}-${suffix}`;
+      }
+      seen.add(candidate);
+      return candidate === item.id ? item : { ...item, id: candidate };
+    });
+  };
+
+  const execList = ensureUniqueTeamIds(
+    Array.isArray(config.executiveTeam) ? config.executiveTeam : DEFAULT_DYNAMIC_CONTENT.executiveTeam,
+    'exec'
+  );
+  const repList = ensureUniqueTeamIds(
+    Array.isArray(config.representativesList) ? config.representativesList : DEFAULT_DYNAMIC_CONTENT.representativesList,
+    'rep'
+  );
+  const judList = ensureUniqueTeamIds(
+    Array.isArray(config.judgesList) ? config.judgesList : DEFAULT_DYNAMIC_CONTENT.judgesList,
+    'judge'
+  );
   const evList = Array.isArray(config.eventsList) ? config.eventsList : DEFAULT_DYNAMIC_CONTENT.eventsList;
   const brdList = Array.isArray(config.breedersList) ? config.breedersList : DEFAULT_DYNAMIC_CONTENT.breedersList;
   const spList = Array.isArray(config.specialEditionList) ? config.specialEditionList : DEFAULT_DYNAMIC_CONTENT.specialEditionList;
@@ -1365,6 +1393,8 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
 
   const cleanOverrides: Record<string, string> = {};
   Object.entries(rawOverrides).forEach(([k, v]) => {
+    // Strip legacy positional dom_equipo_* overrides which scramble #equipo cards across tabs
+    if (/^dom_equipo_/i.test(k)) return;
     if (!isMauro(k) && !isMauro(String(v))) {
       cleanOverrides[k] = cleanOfficialTerm(String(v));
     }
@@ -1634,6 +1664,32 @@ export function getDynamicContent(): DynamicContentConfig {
 let inFlightFetchPromise: Promise<DynamicContentConfig> | null = null;
 let lastFetchTimestamp = 0;
 
+// Track active local uploads/edits to avoid Realtime or window focus echoes reverting unsaved UI
+let activeLocalUploadCount = 0;
+let lastLocalEditAt = 0;
+
+export function markLocalEditActivity(): void {
+  lastLocalEditAt = Date.now();
+}
+
+export function beginLocalUpload(): void {
+  activeLocalUploadCount++;
+  lastLocalEditAt = Date.now();
+}
+
+export function endLocalUpload(): void {
+  activeLocalUploadCount = Math.max(0, activeLocalUploadCount - 1);
+  lastLocalEditAt = Date.now();
+}
+
+function isLocalEditBusy(): boolean {
+  return (
+    pendingSaveConfig !== null ||
+    activeLocalUploadCount > 0 ||
+    Date.now() - lastLocalEditAt < 5000
+  );
+}
+
 // Debounced background save state (prevents typing lag on 5MB+ CMS payloads)
 let pendingSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingSaveConfig: DynamicContentConfig | null = null;
@@ -1667,6 +1723,9 @@ export async function fetchDynamicContentFromSupabase(force = false): Promise<Dy
   if (!force && inFlightFetchPromise) {
     return inFlightFetchPromise;
   }
+  if (isLocalEditBusy() && inMemoryConfig) {
+    return inMemoryConfig;
+  }
   if (!force && inMemoryConfig && now - lastFetchTimestamp < 2500) {
     return inMemoryConfig;
   }
@@ -1681,14 +1740,14 @@ export async function fetchDynamicContentFromSupabase(force = false): Promise<Dy
           const parsed = JSON.parse(res.data);
           const cleanConfig = mergeParsedConfig(parsed);
 
-          // If there is an unsaved local edit literally in flight that is strictly newer, keep it
+          // If there is an unsaved local edit or upload in progress, never clobber local state
           if (
-            pendingSaveConfig &&
-            inMemoryConfig?._updatedAt &&
-            cleanConfig._updatedAt &&
-            inMemoryConfig._updatedAt > cleanConfig._updatedAt
+            isLocalEditBusy() ||
+            (inMemoryConfig?._updatedAt &&
+              cleanConfig._updatedAt &&
+              inMemoryConfig._updatedAt > cleanConfig._updatedAt)
           ) {
-            return inMemoryConfig;
+            return inMemoryConfig || getDynamicContent();
           }
 
           inMemoryConfig = cleanConfig;
@@ -1720,11 +1779,12 @@ export async function saveDynamicContentRealtime(
   content: Partial<DynamicContentConfig>
 ): Promise<{ success: boolean; data: DynamicContentConfig; error?: string }> {
   clearPendingBackgroundSave();
+  markLocalEditActivity();
   const current = getDynamicContent();
   const updated: DynamicContentConfig = {
     ...current,
     ...content,
-    _updatedAt: Date.now(),
+    _updatedAt: Math.max(Date.now(), (current._updatedAt || 0) + 1),
     championsList: content.championsList ? mergeWithCanonicalChampions(content.championsList) : current.championsList,
     sectionVisibility: {
       ...current.sectionVisibility,
@@ -1745,6 +1805,7 @@ export async function saveDynamicContentRealtime(
 
   const jsonStr = JSON.stringify(cleanConfig);
   const result = await saveCmsConfigDirect(jsonStr);
+  markLocalEditActivity();
 
   if (!result.success) {
     console.error('saveDynamicContentRealtime Supabase error:', result.error);
@@ -1763,11 +1824,12 @@ export async function saveDynamicContentRealtime(
  * so typing in CMS/editor inputs remains zero-lag even with rich configurations.
  */
 export function saveDynamicContent(content: Partial<DynamicContentConfig>): DynamicContentConfig {
+  markLocalEditActivity();
   const current = getDynamicContent();
   const updated: DynamicContentConfig = {
     ...current,
     ...content,
-    _updatedAt: Date.now(),
+    _updatedAt: Math.max(Date.now(), (current._updatedAt || 0) + 1),
     championsList: content.championsList ? mergeWithCanonicalChampions(content.championsList) : current.championsList,
     sectionVisibility: {
       ...current.sectionVisibility,
@@ -1795,9 +1857,11 @@ export function saveDynamicContent(content: Partial<DynamicContentConfig>): Dyna
     pendingSaveConfig = null;
     if (!configToFlush) return;
 
+    markLocalEditActivity();
     safeSetLocalStorage(STORAGE_KEY, configToFlush);
     const jsonStr = JSON.stringify(configToFlush);
     saveCmsConfigDirect(jsonStr).then((res) => {
+      markLocalEditActivity();
       if (!res.success) {
         console.warn('Background Supabase write warning:', res.error);
       }
@@ -1898,53 +1962,58 @@ async function compressImageFile(file: File, maxDim: number = 800, quality: numb
  * or falls back to direct client Supabase upload / compressed DataURL.
  */
 export async function uploadCmsImage(file: File): Promise<string> {
-  const compressedDataUrl = await compressImageFile(file, 800, 0.8);
-
-  // 1. Primary: Server-side Supabase Storage upload (bypasses browser RLS and guarantees public URL in fotos-registros)
+  beginLocalUpload();
   try {
-    const res = await fetch('/api/storage/upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        imageBase64: compressedDataUrl,
-        filename: file.name || 'image.jpg',
-        bucket: 'fotos-registros',
-        contentType: file.type || 'image/jpeg',
-      }),
-    });
+    const compressedDataUrl = await compressImageFile(file, 800, 0.8);
 
-    if (res.ok) {
-      const data = await res.json();
-      if (data.publicUrl) {
-        return data.publicUrl;
+    // 1. Primary: Server-side Supabase Storage upload (bypasses browser RLS and guarantees public URL in fotos-registros)
+    try {
+      const res = await fetch('/api/storage/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: compressedDataUrl,
+          filename: file.name || 'image.jpg',
+          bucket: 'fotos-registros',
+          contentType: file.type || 'image/jpeg',
+        }),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (data.publicUrl) {
+          return data.publicUrl;
+        }
       }
+    } catch (serverErr) {
+      console.warn('Server storage upload endpoint fallback:', serverErr);
     }
-  } catch (serverErr) {
-    console.warn('Server storage upload endpoint fallback:', serverErr);
-  }
 
-  // 2. Direct browser upload to Supabase storage fallback
-  try {
-    const ext = file.name?.split('.').pop() || 'jpg';
-    const filePath = `cms_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
-    const blob = await (await fetch(compressedDataUrl)).blob();
-    const { data, error } = await supabase.storage
-      .from('fotos-registros')
-      .upload(filePath, blob, { cacheControl: '3600', upsert: true, contentType: file.type || 'image/jpeg' });
-
-    if (!error && data?.path) {
-      const { data: urlData } = supabase.storage
+    // 2. Direct browser upload to Supabase storage fallback
+    try {
+      const ext = file.name?.split('.').pop() || 'jpg';
+      const filePath = `cms_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.${ext}`;
+      const blob = await (await fetch(compressedDataUrl)).blob();
+      const { data, error } = await supabase.storage
         .from('fotos-registros')
-        .getPublicUrl(data.path);
-      if (urlData?.publicUrl) {
-        return urlData.publicUrl;
-      }
-    }
-  } catch (err) {
-    console.warn('Supabase storage upload fallback to compressed DataURL:', err);
-  }
+        .upload(filePath, blob, { cacheControl: '3600', upsert: true, contentType: file.type || 'image/jpeg' });
 
-  return compressedDataUrl;
+      if (!error && data?.path) {
+        const { data: urlData } = supabase.storage
+          .from('fotos-registros')
+          .getPublicUrl(data.path);
+        if (urlData?.publicUrl) {
+          return urlData.publicUrl;
+        }
+      }
+    } catch (err) {
+      console.warn('Supabase storage upload fallback to compressed DataURL:', err);
+    }
+
+    return compressedDataUrl;
+  } finally {
+    endLocalUpload();
+  }
 }
 
 export function resetDynamicContent(): DynamicContentConfig {
@@ -1986,8 +2055,16 @@ function ensureSharedSyncListeners() {
   if (!sharedUnsubscribeRealtime) {
     sharedUnsubscribeRealtime = subscribeToCmsConfig((newJsonStr) => {
       try {
+        if (isLocalEditBusy()) return;
         const parsed = JSON.parse(newJsonStr);
         const cleanConfig = mergeParsedConfig(parsed);
+        if (
+          inMemoryConfig?._updatedAt &&
+          cleanConfig._updatedAt &&
+          cleanConfig._updatedAt < inMemoryConfig._updatedAt
+        ) {
+          return;
+        }
         inMemoryConfig = cleanConfig;
         safeSetLocalStorage(STORAGE_KEY, cleanConfig);
         window.dispatchEvent(new CustomEvent(EVENT_KEY, { detail: cleanConfig }));
@@ -2001,6 +2078,7 @@ function ensureSharedSyncListeners() {
     let lastFocusFetch = 0;
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (isLocalEditBusy()) return;
       const now = Date.now();
       if (now - lastFocusFetch < 6000) return;
       lastFocusFetch = now;

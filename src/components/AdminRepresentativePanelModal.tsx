@@ -1268,11 +1268,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
         const currentOverrides = formData.customTextOverrides || content.customTextOverrides || {};
 
         candidates.forEach((el) => {
-          // Ignore anything inside the modal itself or system elements
+          // Ignore anything inside the modal itself, dynamic #equipo cards, or system elements
           if (
             el.closest('.fixed.inset-0.z-50') ||
             el.closest('#admin-modal-container') ||
             el.closest('#cms-inline-editor') ||
+            el.closest('[data-no-dom-override="true"]') ||
+            (el.closest('#equipo') && !el.getAttribute('data-cms-key')) ||
             el.classList.contains('no-print')
           ) {
             return;
@@ -2271,9 +2273,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     isAdmin={isMasterUser}
                     members={formData.executiveTeam || []}
                     onChange={(updated) => {
-                      const patch = { ...formData, executiveTeam: updated };
-                      setFormData(patch);
-                      updateContent(patch);
+                      setFormData((prev) => ({ ...prev, executiveTeam: updated }));
                     }}
                   />
                 )}
@@ -2284,9 +2284,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     isAdmin={isMasterUser}
                     judges={formData.judgesList || []}
                     onChange={(updated) => {
-                      const patch = { ...formData, judgesList: updated };
-                      setFormData(patch);
-                      updateContent(patch);
+                      setFormData((prev) => ({ ...prev, judgesList: updated }));
                     }}
                   />
                 )}
@@ -5709,15 +5707,17 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                         <button
                           type="button"
                           onClick={() => {
-                            const current = formData.executiveTeam || [];
                             const newM = {
-                              id: `exec-${Date.now()}`,
+                              id: `exec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                               name: 'Nuevo Directivo',
                               title: 'Cargo Directivo',
                               badge: 'Dirección Oficial',
                               image: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
                             };
-                            setFormData({ ...formData, executiveTeam: [...current, newM] });
+                            setFormData((prev) => ({
+                              ...prev,
+                              executiveTeam: [...(prev.executiveTeam || []), newM],
+                            }));
                           }}
                           className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 shadow-lg cursor-pointer shrink-0"
                         >
@@ -5735,7 +5735,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                           <input
                             type="text"
                             value={formData.teamBadge || ''}
-                            onChange={(e) => setFormData({ ...formData, teamBadge: e.target.value })}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, teamBadge: e.target.value }))}
                             className="w-full px-2.5 py-1.5 rounded-lg bg-[#0d0d0d] border border-neutral-700 text-white font-mono text-xs"
                           />
                         </div>
@@ -5746,7 +5746,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                           <input
                             type="text"
                             value={formData.teamTitle || ''}
-                            onChange={(e) => setFormData({ ...formData, teamTitle: e.target.value })}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, teamTitle: e.target.value }))}
                             className="w-full px-2.5 py-1.5 rounded-lg bg-[#0d0d0d] border border-neutral-700 text-white font-mono text-xs"
                           />
                         </div>
@@ -5757,7 +5757,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                           <input
                             type="text"
                             value={formData.teamSubtitle || ''}
-                            onChange={(e) => setFormData({ ...formData, teamSubtitle: e.target.value })}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, teamSubtitle: e.target.value }))}
                             className="w-full px-2.5 py-1.5 rounded-lg bg-[#0d0d0d] border border-neutral-700 text-white text-xs"
                           />
                         </div>
@@ -5787,10 +5787,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                     type="text"
                                     value={member.name}
                                     onChange={(e) => {
-                                      const updated = (formData.executiveTeam || []).map((m) =>
-                                        m.id === member.id ? { ...m, name: e.target.value } : m
-                                      );
-                                      setFormData({ ...formData, executiveTeam: updated });
+                                      const val = e.target.value;
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        executiveTeam: (prev.executiveTeam || []).map((m) =>
+                                          m.id === member.id ? { ...m, name: val } : m
+                                        ),
+                                      }));
                                     }}
                                     className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-white font-bold text-xs"
                                   />
@@ -5798,14 +5801,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    const current = formData.executiveTeam || [];
-                                    if (current.length <= 1) {
-                                      alert('Debe haber al menos un directivo.');
-                                      return;
-                                    }
-                                    setFormData({
-                                      ...formData,
-                                      executiveTeam: current.filter((m) => m.id !== member.id),
+                                    setFormData((prev) => {
+                                      const current = prev.executiveTeam || [];
+                                      if (current.length <= 1) return prev;
+                                      return {
+                                        ...prev,
+                                        executiveTeam: current.filter((m) => m.id !== member.id),
+                                      };
                                     });
                                   }}
                                   className="p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-950/40 cursor-pointer"
@@ -5822,10 +5824,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                     type="text"
                                     value={member.title}
                                     onChange={(e) => {
-                                      const updated = (formData.executiveTeam || []).map((m) =>
-                                        m.id === member.id ? { ...m, title: e.target.value } : m
-                                      );
-                                      setFormData({ ...formData, executiveTeam: updated });
+                                      const val = e.target.value;
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        executiveTeam: (prev.executiveTeam || []).map((m) =>
+                                          m.id === member.id ? { ...m, title: val } : m
+                                        ),
+                                      }));
                                     }}
                                     className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-[#FFE885] text-[11px] font-mono"
                                   />
@@ -5836,10 +5841,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                     type="text"
                                     value={member.badge}
                                     onChange={(e) => {
-                                      const updated = (formData.executiveTeam || []).map((m) =>
-                                        m.id === member.id ? { ...m, badge: e.target.value } : m
-                                      );
-                                      setFormData({ ...formData, executiveTeam: updated });
+                                      const val = e.target.value;
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        executiveTeam: (prev.executiveTeam || []).map((m) =>
+                                          m.id === member.id ? { ...m, badge: val } : m
+                                        ),
+                                      }));
                                     }}
                                     className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-white text-[11px] font-mono"
                                   />
@@ -5852,10 +5860,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                   type="text"
                                   value={member.image}
                                   onChange={(e) => {
-                                    const updated = (formData.executiveTeam || []).map((m) =>
-                                      m.id === member.id ? { ...m, image: e.target.value } : m
-                                    );
-                                    setFormData({ ...formData, executiveTeam: updated });
+                                    const val = e.target.value;
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      executiveTeam: (prev.executiveTeam || []).map((m) =>
+                                        m.id === member.id ? { ...m, image: val } : m
+                                      ),
+                                    }));
                                   }}
                                   className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-800 text-neutral-300 text-[10px] font-mono"
                                   placeholder="https://..."
@@ -5882,16 +5893,18 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                         <button
                           type="button"
                           onClick={() => {
-                            const current = formData.representativesList || [];
                             const newRep = {
-                              id: `rep-${Date.now()}`,
+                              id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                               name: 'Nuevo Representante',
                               country: 'País / Región',
                               flag: '🌐',
                               role: 'Representante Oficial',
                               contact: '+1 000 000 0000',
                             };
-                            setFormData({ ...formData, representativesList: [...current, newRep] });
+                            setFormData((prev) => ({
+                              ...prev,
+                              representativesList: [...(prev.representativesList || []), newRep],
+                            }));
                           }}
                           className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 shadow-lg cursor-pointer shrink-0"
                         >
@@ -5915,10 +5928,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                     type="text"
                                     value={rep.flag}
                                     onChange={(e) => {
-                                      const updated = (formData.representativesList || []).map((r) =>
-                                        r.id === rep.id ? { ...r, flag: e.target.value } : r
-                                      );
-                                      setFormData({ ...formData, representativesList: updated });
+                                      const val = e.target.value;
+                                      setFormData((prev) => ({
+                                        ...prev,
+                                        representativesList: (prev.representativesList || []).map((r) =>
+                                          r.id === rep.id ? { ...r, flag: val } : r
+                                        ),
+                                      }));
                                     }}
                                     className="w-16 px-2 py-0.5 rounded bg-[#151515] border border-neutral-700 text-center text-sm"
                                   />
@@ -5928,14 +5944,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const current = formData.representativesList || [];
-                                  if (current.length <= 1) {
-                                    alert('Debe haber al menos un representante oficial.');
-                                    return;
-                                  }
-                                  setFormData({
-                                    ...formData,
-                                    representativesList: current.filter((r) => r.id !== rep.id),
+                                  setFormData((prev) => {
+                                    const current = prev.representativesList || [];
+                                    if (current.length <= 1) return prev;
+                                    return {
+                                      ...prev,
+                                      representativesList: current.filter((r) => r.id !== rep.id),
+                                    };
                                   });
                                 }}
                                 className="p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-950/40 cursor-pointer"
@@ -5958,10 +5973,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                   type="text"
                                   value={rep.image || ''}
                                   onChange={(e) => {
-                                    const updated = (formData.representativesList || []).map((r) =>
-                                      r.id === rep.id ? { ...r, image: e.target.value } : r
-                                    );
-                                    setFormData({ ...formData, representativesList: updated });
+                                    const val = e.target.value;
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      representativesList: (prev.representativesList || []).map((r) =>
+                                        r.id === rep.id ? { ...r, image: val } : r
+                                      ),
+                                    }));
                                   }}
                                   className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-neutral-300 text-[10px] font-mono"
                                   placeholder="https://images.unsplash.com/..."
@@ -5975,10 +5993,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 type="text"
                                 value={rep.name}
                                 onChange={(e) => {
-                                  const updated = (formData.representativesList || []).map((r) =>
-                                    r.id === rep.id ? { ...r, name: e.target.value } : r
-                                  );
-                                  setFormData({ ...formData, representativesList: updated });
+                                  const val = e.target.value;
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    representativesList: (prev.representativesList || []).map((r) =>
+                                      r.id === rep.id ? { ...r, name: val } : r
+                                    ),
+                                  }));
                                 }}
                                 className="w-full px-2.5 py-1 rounded bg-[#111] border border-neutral-700 text-white font-bold text-xs"
                               />
@@ -5991,10 +6012,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                   type="text"
                                   value={rep.country}
                                   onChange={(e) => {
-                                    const updated = (formData.representativesList || []).map((r) =>
-                                      r.id === rep.id ? { ...r, country: e.target.value } : r
-                                    );
-                                    setFormData({ ...formData, representativesList: updated });
+                                    const val = e.target.value;
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      representativesList: (prev.representativesList || []).map((r) =>
+                                        r.id === rep.id ? { ...r, country: val } : r
+                                      ),
+                                    }));
                                   }}
                                   className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-[#FFE885] text-[11px] font-mono"
                                 />
@@ -6005,10 +6029,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                   type="text"
                                   value={rep.role}
                                   onChange={(e) => {
-                                    const updated = (formData.representativesList || []).map((r) =>
-                                      r.id === rep.id ? { ...r, role: e.target.value } : r
-                                    );
-                                    setFormData({ ...formData, representativesList: updated });
+                                    const val = e.target.value;
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      representativesList: (prev.representativesList || []).map((r) =>
+                                        r.id === rep.id ? { ...r, role: val } : r
+                                      ),
+                                    }));
                                   }}
                                   className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-neutral-300 text-[11px]"
                                 />
@@ -6021,10 +6048,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 type="text"
                                 value={rep.contact}
                                 onChange={(e) => {
-                                  const updated = (formData.representativesList || []).map((r) =>
-                                    r.id === rep.id ? { ...r, contact: e.target.value } : r
-                                  );
-                                  setFormData({ ...formData, representativesList: updated });
+                                  const val = e.target.value;
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    representativesList: (prev.representativesList || []).map((r) =>
+                                      r.id === rep.id ? { ...r, contact: val } : r
+                                    ),
+                                  }));
                                 }}
                                 className="w-full px-2.5 py-1 rounded bg-[#111] border border-neutral-700 text-emerald-400 font-mono text-[11px]"
                               />
@@ -6049,16 +6079,18 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                         <button
                           type="button"
                           onClick={() => {
-                            const current = formData.judgesList || [];
                             const newJ = {
-                              id: `judge-${Date.now()}`,
+                              id: `judge-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                               name: 'Nuevo Juez Oficial',
                               origin: 'País / Región',
                               specialty: 'Especialidad Morfológica',
                               experience: '10 años de trayectoria',
                               badge: 'Juez Licenciado INBR',
                             };
-                            setFormData({ ...formData, judgesList: [...current, newJ] });
+                            setFormData((prev) => ({
+                              ...prev,
+                              judgesList: [...(prev.judgesList || []), newJ],
+                            }));
                           }}
                           className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 shadow-lg cursor-pointer shrink-0"
                         >
@@ -6081,14 +6113,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const current = formData.judgesList || [];
-                                  if (current.length <= 1) {
-                                    alert('Debe haber al menos un juez acreditado.');
-                                    return;
-                                  }
-                                  setFormData({
-                                    ...formData,
-                                    judgesList: current.filter((j) => j.id !== judge.id),
+                                  setFormData((prev) => {
+                                    const current = prev.judgesList || [];
+                                    if (current.length <= 1) return prev;
+                                    return {
+                                      ...prev,
+                                      judgesList: current.filter((j) => j.id !== judge.id),
+                                    };
                                   });
                                 }}
                                 className="p-1.5 rounded-lg text-neutral-500 hover:text-rose-400 hover:bg-rose-950/40 cursor-pointer"
@@ -6111,10 +6142,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                   type="text"
                                   value={judge.image || ''}
                                   onChange={(e) => {
-                                    const updated = (formData.judgesList || []).map((j) =>
-                                      j.id === judge.id ? { ...j, image: e.target.value } : j
-                                    );
-                                    setFormData({ ...formData, judgesList: updated });
+                                    const val = e.target.value;
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      judgesList: (prev.judgesList || []).map((j) =>
+                                        j.id === judge.id ? { ...j, image: val } : j
+                                      ),
+                                    }));
                                   }}
                                   className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-neutral-300 text-[10px] font-mono"
                                   placeholder="https://images.unsplash.com/..."
@@ -6128,10 +6162,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 type="text"
                                 value={judge.name}
                                 onChange={(e) => {
-                                  const updated = (formData.judgesList || []).map((j) =>
-                                    j.id === judge.id ? { ...j, name: e.target.value } : j
-                                  );
-                                  setFormData({ ...formData, judgesList: updated });
+                                  const val = e.target.value;
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    judgesList: (prev.judgesList || []).map((j) =>
+                                      j.id === judge.id ? { ...j, name: val } : j
+                                    ),
+                                  }));
                                 }}
                                 className="w-full px-2.5 py-1 rounded bg-[#111] border border-neutral-700 text-white font-bold text-xs"
                               />
@@ -6144,10 +6181,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                   type="text"
                                   value={judge.origin}
                                   onChange={(e) => {
-                                    const updated = (formData.judgesList || []).map((j) =>
-                                      j.id === judge.id ? { ...j, origin: e.target.value } : j
-                                    );
-                                    setFormData({ ...formData, judgesList: updated });
+                                    const val = e.target.value;
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      judgesList: (prev.judgesList || []).map((j) =>
+                                        j.id === judge.id ? { ...j, origin: val } : j
+                                      ),
+                                    }));
                                   }}
                                   className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-[#FFE885] text-[11px] font-mono"
                                 />
@@ -6158,10 +6198,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                   type="text"
                                   value={judge.badge}
                                   onChange={(e) => {
-                                    const updated = (formData.judgesList || []).map((j) =>
-                                      j.id === judge.id ? { ...j, badge: e.target.value } : j
-                                    );
-                                    setFormData({ ...formData, judgesList: updated });
+                                    const val = e.target.value;
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      judgesList: (prev.judgesList || []).map((j) =>
+                                        j.id === judge.id ? { ...j, badge: val } : j
+                                      ),
+                                    }));
                                   }}
                                   className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-neutral-300 text-[11px]"
                                 />
@@ -6174,10 +6217,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 type="text"
                                 value={judge.specialty}
                                 onChange={(e) => {
-                                  const updated = (formData.judgesList || []).map((j) =>
-                                    j.id === judge.id ? { ...j, specialty: e.target.value } : j
-                                  );
-                                  setFormData({ ...formData, judgesList: updated });
+                                  const val = e.target.value;
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    judgesList: (prev.judgesList || []).map((j) =>
+                                      j.id === judge.id ? { ...j, specialty: val } : j
+                                    ),
+                                  }));
                                 }}
                                 className="w-full px-2.5 py-1 rounded bg-[#111] border border-neutral-700 text-neutral-300 text-[11px]"
                               />
@@ -6189,10 +6235,13 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                 type="text"
                                 value={judge.experience}
                                 onChange={(e) => {
-                                  const updated = (formData.judgesList || []).map((j) =>
-                                    j.id === judge.id ? { ...j, experience: e.target.value } : j
-                                  );
-                                  setFormData({ ...formData, judgesList: updated });
+                                  const val = e.target.value;
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    judgesList: (prev.judgesList || []).map((j) =>
+                                      j.id === judge.id ? { ...j, experience: val } : j
+                                    ),
+                                  }));
                                 }}
                                 className="w-full px-2.5 py-1 rounded bg-[#111] border border-neutral-700 text-neutral-400 text-[11px]"
                               />
@@ -7012,9 +7061,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   isAdmin={isMasterUser}
                   representatives={formData.representativesList || []}
                   onChange={(updated) => {
-                    const patch = { ...formData, representativesList: updated };
-                    setFormData(patch);
-                    updateContent(patch);
+                    setFormData((prev) => ({ ...prev, representativesList: updated }));
                   }}
                 />
 
