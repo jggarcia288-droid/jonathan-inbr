@@ -1143,7 +1143,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const fetchedQueries = new Set<string>();
     let frontier: DogRecord[] = [rootDog];
 
-    for (let depth = 0; depth < 4 && frontier.length > 0; depth++) {
+    for (let depth = 0; depth < 8 && frontier.length > 0; depth++) {
       const { findAncestor } = createAncestorLookup(Array.from(collected.values()));
       const missingQueries: string[] = [];
 
@@ -1167,7 +1167,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (missingQueries.length === 0) break;
 
       const results = await Promise.all(
-        missingQueries.slice(0, 12).map((q) => libSearchDog(q, { includeGenogramRefs: true }).catch(() => null))
+        missingQueries.slice(0, 24).map((q) => libSearchDog(q, { includeGenogramRefs: true }).catch(() => null))
       );
 
       const newlyAdded: DogRecord[] = [];

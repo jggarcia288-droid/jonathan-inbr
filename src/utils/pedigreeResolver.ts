@@ -414,6 +414,10 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
     curatedName?: string,
     curatedReg?: string
   ): { node: PedigreeNode; record?: DogRecord; nextVisited: Set<string> } => {
+    if (!childObj && !curatedName && !curatedReg) {
+      return { node: emptyPedigreeNode(), record: undefined, nextVisited: branchVisited };
+    }
+
     const nextVisited = new Set(branchVisited);
     const refReg = side === 'sire' ? childObj?.sireReg : childObj?.damReg;
     const refName = side === 'sire' ? childObj?.sire : childObj?.dam;
@@ -471,6 +475,24 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
     };
   };
 
+  type ResolvedEntry = { node: PedigreeNode; record?: DogRecord; nextVisited: Set<string> };
+
+  const resolveNextGeneration = (prevResolved: ResolvedEntry[]): ResolvedEntry[] => {
+    const out: ResolvedEntry[] = [];
+    for (let i = 0; i < prevResolved.length; i++) {
+      const parent = prevResolved[i];
+      if (!parent.record) {
+        const empty = emptyPedigreeNode();
+        out.push({ node: empty, record: undefined, nextVisited: parent.nextVisited });
+        out.push({ node: emptyPedigreeNode(), record: undefined, nextVisited: parent.nextVisited });
+      } else {
+        out.push(resolveParent(parent.record, 'sire', parent.nextVisited));
+        out.push(resolveParent(parent.record, 'dam', parent.nextVisited));
+      }
+    }
+    return out;
+  };
+
   // Resolve Gen 2: 4 Grandparents
   const ssRes = resolveParent(sireObj, 'sire', sireVisited, genogramSire?.sire?.name, genogramSire?.sire?.reg);
   const sdRes = resolveParent(sireObj, 'dam', sireVisited, genogramSire?.dam?.name, genogramSire?.dam?.reg);
@@ -494,26 +516,18 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
   );
   const g3: PedigreeNode[] = g3Resolved.map((r) => r.node);
 
-  // Resolve Gen 4: 16 Great-Great-Grandparents
-  const g4Resolved: Array<{ node: PedigreeNode; record?: DogRecord; nextVisited: Set<string> }> = [];
-  for (let i = 0; i < g3Resolved.length; i++) {
-    const parentG3 = g3Resolved[i];
-    g4Resolved.push(resolveParent(parentG3.record, 'sire', parentG3.nextVisited));
-    g4Resolved.push(resolveParent(parentG3.record, 'dam', parentG3.nextVisited));
-  }
+  // Resolve Gen 4 (16), Gen 5 (32), Gen 6 (64), Gen 7 (128), Gen 8 (256)
+  const g4Resolved = resolveNextGeneration(g3Resolved);
+  const g5Resolved = resolveNextGeneration(g4Resolved);
+  const g6Resolved = resolveNextGeneration(g5Resolved);
+  const g7Resolved = resolveNextGeneration(g6Resolved);
+  const g8Resolved = resolveNextGeneration(g7Resolved);
+
   const g4: PedigreeNode[] = g4Resolved.map((r) => r.node);
-
-  // Resolve Gen 5: 32 Ancestors dynamically if linked in DB, otherwise empty
-  const g5: PedigreeNode[] = [];
-  for (let i = 0; i < g4Resolved.length; i++) {
-    const parentG4 = g4Resolved[i];
-    g5.push(resolveParent(parentG4.record, 'sire', parentG4.nextVisited).node);
-    g5.push(resolveParent(parentG4.record, 'dam', parentG4.nextVisited).node);
-  }
-
-  const g6: PedigreeNode[] = Array.from({ length: 64 }, () => emptyPedigreeNode());
-  const g7: PedigreeNode[] = Array.from({ length: 128 }, () => emptyPedigreeNode());
-  const g8: PedigreeNode[] = Array.from({ length: 256 }, () => emptyPedigreeNode());
+  const g5: PedigreeNode[] = g5Resolved.map((r) => r.node);
+  const g6: PedigreeNode[] = g6Resolved.map((r) => r.node);
+  const g7: PedigreeNode[] = g7Resolved.map((r) => r.node);
+  const g8: PedigreeNode[] = g8Resolved.map((r) => r.node);
 
   return {
     target: dog,

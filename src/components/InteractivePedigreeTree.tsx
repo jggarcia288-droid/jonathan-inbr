@@ -34,8 +34,8 @@ export interface PedigreeTreeNode {
   titles?: string[];
   gender: 'Macho' | 'Hembra';
   roleLabel: string;
-  generation: number; // 0 = proband, 1 = parents, 2 = grandparents, 3 = great-grandparents, 4 = great-great
-  geneticPct: number; // 100, 50, 25, 12.5, 6.25
+  generation: number; // 0 = proband, 1..8 = ancestors
+  geneticPct: number; // 100, 50, 25, 12.5, 6.25, 3.13, 1.56, 0.78, 0.39
   lineage: 'ROOT' | 'PATERNAL' | 'MATERNAL';
   imageUrl?: string;
   microchip?: string;
@@ -83,7 +83,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [dragStart, setDragStart] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-  const [maxGenerations, setMaxGenerations] = useState<number>(4); // 2, 3, 4
+  const [maxGenerations, setMaxGenerations] = useState<number>(4); // 2, 3, 4, 5, 6, 7, 8
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedNode, setSelectedNode] = useState<PedigreeTreeNode | null>(null);
@@ -97,34 +97,52 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
   const treeCanvasRef = useRef<HTMLDivElement | null>(null);
   const treeContentRef = useRef<HTMLDivElement | null>(null);
 
-  // Build Hierarchical 4-Generation Tree strictly from resolved lineage
+  // Build Hierarchical 8-Generation Tree strictly from resolved lineage
   const rootNode = useMemo<PedigreeTreeNode>(() => {
     const rawPedigree: EightGenPedigree = buildEightGenPedigree(activeDog, allDogs);
 
-    const buildG4Node = (
+    const getDeepRoleLabel = (gen: number, gender: 'Macho' | 'Hembra') => {
+      if (gen === 4) return gender === 'Macho' ? 'Tatarabuelo' : 'Tatarabuela';
+      if (gen === 5) return gender === 'Macho' ? 'Trastarabuelo' : 'Trastarabuela';
+      return gender === 'Macho' ? `Ancestro G${gen} (Sire)` : `Ancestro G${gen} (Dam)`;
+    };
+
+    const getGenList = (gen: number) => {
+      if (gen === 4) return rawPedigree.g4;
+      if (gen === 5) return rawPedigree.g5;
+      if (gen === 6) return rawPedigree.g6;
+      if (gen === 7) return rawPedigree.g7;
+      return rawPedigree.g8;
+    };
+
+    const buildDeepNode = (
+      gen: number,
       id: string,
       idx: number,
       gender: 'Macho' | 'Hembra',
       lineage: 'PATERNAL' | 'MATERNAL'
     ): PedigreeTreeNode => {
-      const g4Item = rawPedigree.g4[idx] || { name: 'SIN REGISTRO', regNumber: '—', color: 'Por registrar' };
-      const matched = g4Item.dogRecord;
+      const item = getGenList(gen)[idx] || { name: 'SIN REGISTRO', regNumber: '—', color: 'Por registrar' };
+      const matched = item.dogRecord;
+      const pct = Number((100 / Math.pow(2, gen)).toFixed(2));
       return {
         id,
-        name: matched?.name || g4Item.name,
-        regNumber: matched?.regNumber || g4Item.regNumber,
-        color: matched?.color || g4Item.color || 'Por registrar',
-        breed: matched?.breed || g4Item.breed || activeDog.breed,
-        titles: matched?.titles || g4Item.titles || [],
+        name: matched?.name || item.name,
+        regNumber: matched?.regNumber || item.regNumber,
+        color: matched?.color || item.color || 'Por registrar',
+        breed: matched?.breed || item.breed || activeDog.breed,
+        titles: matched?.titles || item.titles || [],
         gender,
-        roleLabel: gender === 'Macho' ? 'Tatarabuelo' : 'Tatarabuela',
-        generation: 4,
-        geneticPct: 6.25,
+        roleLabel: getDeepRoleLabel(gen, gender),
+        generation: gen,
+        geneticPct: pct,
         lineage,
         imageUrl: matched?.imageUrl,
         microchip: matched?.microchip,
         owner: matched?.owner,
         dogRecord: matched,
+        sire: gen < 8 ? buildDeepNode(gen + 1, `${id}s`, idx * 2, 'Macho', lineage) : undefined,
+        dam: gen < 8 ? buildDeepNode(gen + 1, `${id}d`, idx * 2 + 1, 'Hembra', lineage) : undefined,
       };
     };
 
@@ -153,8 +171,8 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
         microchip: matched?.microchip,
         owner: matched?.owner,
         dogRecord: matched,
-        sire: buildG4Node(`${id}s`, g4StartIdx, 'Macho', lineage),
-        dam: buildG4Node(`${id}d`, g4StartIdx + 1, 'Hembra', lineage),
+        sire: buildDeepNode(4, `${id}s`, g4StartIdx, 'Macho', lineage),
+        dam: buildDeepNode(4, `${id}d`, g4StartIdx + 1, 'Hembra', lineage),
       };
     };
 
@@ -308,26 +326,29 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
     };
   }, [activeDog, allDogs]);
 
-  // Real ancestor count across G1-G4
-  const verifiedAncestorsCount = useMemo(() => {
+  // Real ancestor count across G1..maxGenerations
+  const { verifiedAncestorsCount, totalSlotsForDepth } = useMemo(() => {
     let count = 0;
     const isFilled = (n?: PedigreeTreeNode) => Boolean(n && n.name && n.name !== 'SIN REGISTRO');
     const walk = (n?: PedigreeTreeNode) => {
       if (!n) return;
-      if (n.generation >= 1 && n.generation <= 4 && isFilled(n)) {
+      if (n.generation >= 1 && n.generation <= maxGenerations && isFilled(n)) {
         count++;
       }
-      if (n.generation < 4) {
+      if (n.generation < maxGenerations) {
         walk(n.sire);
         walk(n.dam);
       }
     };
     walk(rootNode.sire);
     walk(rootNode.dam);
-    return count;
-  }, [rootNode]);
+    return {
+      verifiedAncestorsCount: count,
+      totalSlotsForDepth: Math.pow(2, maxGenerations + 1) - 2,
+    };
+  }, [rootNode, maxGenerations]);
 
-  // Compute Active Highlight Ancestor Path IDs
+  // Compute Active Highlight Ancestor Path IDs (up to G8)
   const activePathIds = useMemo<Set<string>>(() => {
     const targetId = hoveredNodeId || selectedNode?.id;
     if (!targetId) return new Set();
@@ -336,7 +357,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
     ids.add('root');
 
     if (targetId.startsWith('s') || targetId.startsWith('d')) {
-      for (let len = 1; len <= Math.min(4, targetId.length); len++) {
+      for (let len = 1; len <= Math.min(8, targetId.length); len++) {
         ids.add(targetId.slice(0, len));
       }
     }
@@ -345,14 +366,14 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
     return ids;
   }, [hoveredNodeId, selectedNode]);
 
-  // Search matches
+  // Search matches (limited to visible maxGenerations)
   const searchMatches = useMemo<Set<string>>(() => {
     if (!searchQuery.trim()) return new Set();
     const q = searchQuery.toLowerCase().trim();
     const matched = new Set<string>();
 
     const checkNode = (node?: PedigreeTreeNode) => {
-      if (!node) return;
+      if (!node || node.generation > maxGenerations) return;
       if (
         node.name.toLowerCase().includes(q) ||
         node.regNumber.toLowerCase().includes(q) ||
@@ -361,15 +382,17 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
       ) {
         matched.add(node.id);
       }
-      checkNode(node.sire);
-      checkNode(node.dam);
+      if (node.generation < maxGenerations) {
+        checkNode(node.sire);
+        checkNode(node.dam);
+      }
     };
 
     checkNode(rootNode);
     return matched;
-  }, [searchQuery, rootNode]);
+  }, [searchQuery, rootNode, maxGenerations]);
 
-  // Fit entire 4-generation tree comfortably inside viewport without clipping G3/G4
+  // Fit entire tree (2G..8G) comfortably inside viewport without clipping
   const fitTreeToViewport = useCallback(() => {
     const vp = viewportRef.current;
     const content = treeContentRef.current;
@@ -384,7 +407,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
     const padX = vw < 640 ? 16 : 36;
     const padY = vw < 640 ? 28 : 36;
     const rawFit = Math.min((vw - padX) / cw, (vh - padY) / ch);
-    const fitZoom = Math.max(0.24, Math.min(0.95, rawFit));
+    const fitZoom = Math.max(0.06, Math.min(0.95, rawFit));
 
     const scaledW = cw * fitZoom;
     const scaledH = ch * fitZoom;
@@ -465,7 +488,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
       );
       const diff = dist - touchPinchDist;
       if (Math.abs(diff) > 3) {
-        setZoom((z) => Math.min(1.8, Math.max(0.24, z + (diff > 0 ? 0.025 : -0.025))));
+        setZoom((z) => Math.min(1.8, Math.max(0.06, z + (diff > 0 ? 0.025 : -0.025))));
         setTouchPinchDist(dist);
       }
     }
@@ -478,7 +501,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
 
   // Zoom handlers
   const handleZoomIn = () => setZoom((z) => Math.min(1.8, z + 0.12));
-  const handleZoomOut = () => setZoom((z) => Math.max(0.24, z - 0.12));
+  const handleZoomOut = () => setZoom((z) => Math.max(0.06, z - 0.12));
   const handleResetView = () => {
     fitTreeToViewport();
   };
@@ -525,9 +548,10 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
       await new Promise((r) => setTimeout(r, 180));
 
       const targetEl = treeContentRef.current;
+      const exportScale = maxGenerations >= 7 ? 1.25 : maxGenerations >= 5 ? 1.5 : 2;
       const canvas = await html2canvas(targetEl, {
         backgroundColor: '#070707',
-        scale: 2,
+        scale: exportScale,
         width: targetEl.scrollWidth,
         height: targetEl.scrollHeight,
         windowWidth: targetEl.scrollWidth,
@@ -540,7 +564,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
       setPan(originalPan);
 
       const link = document.createElement('a');
-      link.download = `INBR_Arbol_Genealogico_4G_${activeDog.regNumber || 'Canino'}.png`;
+      link.download = `INBR_Arbol_Genealogico_${maxGenerations}G_${activeDog.regNumber || 'Canino'}.png`;
       link.href = canvas.toDataURL('image/png');
       link.click();
     } catch (err) {
@@ -582,8 +606,30 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
       ? 'bg-gradient-to-r from-[#0D1524] to-[#0A0D14]'
       : 'bg-gradient-to-r from-[#210D15] to-[#120A0E]';
 
-    const cardWidth = node.generation === 4 ? 195 : node.generation === 3 ? 215 : 245;
-    const cardMinHeight = node.generation === 4 ? 68 : node.generation === 3 ? 78 : 92;
+    const cardWidth =
+      node.generation >= 7
+        ? 154
+        : node.generation === 6
+        ? 164
+        : node.generation === 5
+        ? 176
+        : node.generation === 4
+        ? 195
+        : node.generation === 3
+        ? 215
+        : 245;
+    const cardMinHeight =
+      node.generation >= 7
+        ? 52
+        : node.generation === 6
+        ? 56
+        : node.generation === 5
+        ? 60
+        : node.generation === 4
+        ? 68
+        : node.generation === 3
+        ? 78
+        : 92;
 
     return (
       <div
@@ -674,10 +720,12 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
         )}
 
         {/* Collapsed Indicator */}
-        {isCollapsed && hasParents && (
+        {isCollapsed && hasParents && node.generation < maxGenerations && (
           <div className="mt-1.5 pt-1 border-t border-neutral-800 flex items-center justify-between text-[8.5px] text-[#FFE885]">
             <span>Línea oculta</span>
-            <span className="font-mono">({node.generation === 1 ? '14' : node.generation === 2 ? '6' : '2'})</span>
+            <span className="font-mono">
+              ({Math.pow(2, maxGenerations - node.generation + 1) - 2})
+            </span>
           </div>
         )}
       </div>
@@ -710,23 +758,86 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
       maxGenerations >= 4 &&
       (showSSS || showSSD || showSDS || showSDD || showDSS || showDSD || showDDS || showDDD);
 
-    const renderG4Pair = (
+    const renderAncestorPair = (
       visible: boolean,
-      bisabueloNode?: PedigreeTreeNode,
-      accent: 'blue' | 'rose' = 'blue'
+      childNode?: PedigreeTreeNode,
+      accent: 'blue' | 'rose' = 'blue',
+      childrenHaveParents: boolean = true
     ) => {
-      if (!visible || !bisabueloNode) return null;
+      if (!visible || !childNode) return null;
       const borderCol = accent === 'blue' ? 'border-blue-800/40 bg-blue-950/15' : 'border-rose-800/40 bg-rose-950/15';
       const labelCol = accent === 'blue' ? 'text-blue-300' : 'text-rose-300';
       return (
-        <div className={`p-1.5 rounded-xl border ${borderCol} space-y-1`}>
+        <div key={childNode.id} className={`p-1.5 rounded-xl border ${borderCol} space-y-1`}>
           <div className={`text-[8.5px] font-mono font-bold uppercase truncate px-1 ${labelCol}`}>
-            Padres de: {bisabueloNode.name}
+            Padres de: {childNode.name}
           </div>
           <div className="flex items-center gap-1.5">
-            {bisabueloNode.sire && renderNodeCard(bisabueloNode.sire, false)}
-            {bisabueloNode.dam && renderNodeCard(bisabueloNode.dam, false)}
+            {childNode.sire && renderNodeCard(childNode.sire, childrenHaveParents)}
+            {childNode.dam && renderNodeCard(childNode.dam, childrenHaveParents)}
           </div>
+        </div>
+      );
+    };
+
+    const collectVisibleParentsForGen = (targetGen: number, sideRoot?: PedigreeTreeNode): PedigreeTreeNode[] => {
+      if (!sideRoot) return [];
+      const result: PedigreeTreeNode[] = [];
+      const walk = (n?: PedigreeTreeNode) => {
+        if (!n) return;
+        if (collapsedIds.has(n.id)) return;
+        if (n.generation === targetGen - 1) {
+          result.push(n);
+          return;
+        }
+        walk(n.sire);
+        walk(n.dam);
+      };
+      walk(sideRoot);
+      return result;
+    };
+
+    const renderDeepGenerationColumn = (gen: 5 | 6 | 7 | 8) => {
+      if (maxGenerations < gen) return null;
+      const paternalParents = collectVisibleParentsForGen(gen, rootNode.sire);
+      const maternalParents = collectVisibleParentsForGen(gen, rootNode.dam);
+      if (paternalParents.length === 0 && maternalParents.length === 0) return null;
+
+      const gridClass =
+        gen === 5
+          ? 'flex flex-col gap-2'
+          : gen === 6
+          ? 'grid grid-cols-2 gap-2'
+          : gen === 7
+          ? 'grid grid-cols-4 gap-2'
+          : 'grid grid-cols-8 gap-2';
+
+      const sideCount = Math.pow(2, gen - 1);
+      const hasFurther = gen < 8;
+
+      return (
+        <div key={`gen-col-${gen}`} className="flex flex-col justify-around gap-4 shrink-0">
+          {paternalParents.length > 0 && (
+            <div className="flex flex-col gap-2 p-2.5 rounded-2xl border border-blue-900/45 bg-blue-950/15 shadow-lg">
+              <span className="text-[9.5px] font-mono font-bold text-blue-400 uppercase text-left pl-1">
+                GEN {gen} · {sideCount} ANTEPASADOS PATERNOS
+              </span>
+              <div className={gridClass}>
+                {paternalParents.map((parent) => renderAncestorPair(true, parent, 'blue', hasFurther))}
+              </div>
+            </div>
+          )}
+
+          {maternalParents.length > 0 && (
+            <div className="flex flex-col gap-2 p-2.5 rounded-2xl border border-rose-900/45 bg-rose-950/15 shadow-lg">
+              <span className="text-[9.5px] font-mono font-bold text-rose-400 uppercase text-left pl-1">
+                GEN {gen} · {sideCount} ANTEPASADOS MATERNOS
+              </span>
+              <div className={gridClass}>
+                {maternalParents.map((parent) => renderAncestorPair(true, parent, 'rose', hasFurther))}
+              </div>
+            </div>
+          )}
         </div>
       );
     };
@@ -826,10 +937,10 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
                   GEN 4 · 8 TATARABUELOS PATERNOS
                 </span>
                 <div className="flex flex-col gap-2">
-                  {renderG4Pair(showSSS, rootNode.sire?.sire?.sire, 'blue')}
-                  {renderG4Pair(showSSD, rootNode.sire?.sire?.dam, 'blue')}
-                  {renderG4Pair(showSDS, rootNode.sire?.dam?.sire, 'blue')}
-                  {renderG4Pair(showSDD, rootNode.sire?.dam?.dam, 'blue')}
+                  {renderAncestorPair(showSSS, rootNode.sire?.sire?.sire, 'blue', true)}
+                  {renderAncestorPair(showSSD, rootNode.sire?.sire?.dam, 'blue', true)}
+                  {renderAncestorPair(showSDS, rootNode.sire?.dam?.sire, 'blue', true)}
+                  {renderAncestorPair(showSDD, rootNode.sire?.dam?.dam, 'blue', true)}
                 </div>
               </div>
             )}
@@ -840,15 +951,21 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
                   GEN 4 · 8 TATARABUELOS MATERNOS
                 </span>
                 <div className="flex flex-col gap-2">
-                  {renderG4Pair(showDSS, rootNode.dam?.sire?.sire, 'rose')}
-                  {renderG4Pair(showDSD, rootNode.dam?.sire?.dam, 'rose')}
-                  {renderG4Pair(showDDS, rootNode.dam?.dam?.sire, 'rose')}
-                  {renderG4Pair(showDDD, rootNode.dam?.dam?.dam, 'rose')}
+                  {renderAncestorPair(showDSS, rootNode.dam?.sire?.sire, 'rose', true)}
+                  {renderAncestorPair(showDSD, rootNode.dam?.sire?.dam, 'rose', true)}
+                  {renderAncestorPair(showDDS, rootNode.dam?.dam?.sire, 'rose', true)}
+                  {renderAncestorPair(showDDD, rootNode.dam?.dam?.dam, 'rose', true)}
                 </div>
               </div>
             )}
           </div>
         )}
+
+        {/* Col 5..8: Extended Lineage (32, 64, 128, 256 ancestors) */}
+        {renderDeepGenerationColumn(5)}
+        {renderDeepGenerationColumn(6)}
+        {renderDeepGenerationColumn(7)}
+        {renderDeepGenerationColumn(8)}
       </div>
     );
   };
@@ -877,7 +994,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
                 Árbol Genealógico
               </h4>
               <span className="text-[9px] sm:text-[10px] font-mono font-bold text-[#FFE885] px-1.5 py-0.5 rounded bg-black/60 border border-[#D4AF37]/40 shrink-0">
-                4 GEN
+                {maxGenerations} GEN
               </span>
               <span className={`text-[9px] sm:text-[10px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${activeTheme.uiBadgeClass}`}>
                 {activeTheme.shortLabel}
@@ -905,9 +1022,9 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
           </div>
         </div>
 
-        {/* Quick Generation Depth Selector */}
-        <div className="flex items-center gap-0.5 sm:gap-1 bg-black/70 p-0.5 sm:p-1 rounded-xl border border-neutral-800 shrink-0">
-          {[2, 3, 4].map((gen) => (
+        {/* Quick Generation Depth Selector (3G - 8G + 2G) */}
+        <div className="flex flex-wrap items-center gap-0.5 sm:gap-1 bg-black/70 p-0.5 sm:p-1 rounded-xl border border-neutral-800 shrink-0">
+          {[2, 3, 4, 5, 6, 7, 8].map((gen) => (
             <button
               key={gen}
               type="button"
@@ -920,6 +1037,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
                   ? 'bg-gold-gradient text-black shadow font-black'
                   : 'text-neutral-400 hover:text-white hover:bg-neutral-800'
               }`}
+              title={`Ver ${gen} generaciones`}
             >
               {gen}G
             </button>
@@ -927,12 +1045,11 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
           <button
             type="button"
             onClick={() => {
-              setMaxGenerations(4);
               setCollapsedIds(new Set());
               requestAnimationFrame(() => fitTreeToViewport());
             }}
             className="flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] sm:text-xs font-bold bg-[#1A140B] text-[#FFE885] border border-[#D4AF37]/50 hover:bg-[#D4AF37] hover:text-black transition-all"
-            title="Ajustar y ver las 4 generaciones completas"
+            title={`Ajustar y ver las ${maxGenerations} generaciones completas`}
           >
             <Sparkles className="w-3 h-3 text-[#D4AF37]" />
             <span className="text-[10px]">Ajustar</span>
@@ -981,7 +1098,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
             type="button"
             onClick={handleResetView}
             className="p-1.5 sm:p-2 rounded-xl bg-neutral-900 hover:bg-neutral-800 border border-neutral-800 text-neutral-200 transition-colors"
-            title="Centrar y ajustar 4G en pantalla"
+            title={`Centrar y ajustar ${maxGenerations}G en pantalla`}
           >
             <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
           </button>
@@ -992,7 +1109,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
               onClick={handleExportTreeImage}
               disabled={isExporting}
               className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-[10px] sm:text-xs font-bold bg-[#1C160B] border border-[#D4AF37]/60 text-[#FFE885] hover:bg-gold-gradient hover:text-black transition-all shadow"
-              title="Descargar árbol completo de 4 generaciones en PNG"
+              title={`Descargar árbol completo de ${maxGenerations} generaciones en PNG`}
             >
               <Download className="w-3.5 h-3.5" />
               <span className="hidden md:inline">{isExporting ? 'Exportando...' : 'PNG'}</span>
@@ -1311,7 +1428,7 @@ export const InteractivePedigreeTree: React.FC<InteractivePedigreeTreeProps> = (
           <span>Zoom: {Math.round(zoom * 100)}%</span>
           <span>·</span>
           <span className="text-[#FFE885] font-bold">
-            {verifiedAncestorsCount} / 30 Ancestros en 4G
+            {verifiedAncestorsCount} / {totalSlotsForDepth} Ancestros en {maxGenerations}G
           </span>
         </div>
       </div>

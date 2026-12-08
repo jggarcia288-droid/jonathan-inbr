@@ -998,7 +998,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                 { id: 'pvc', label: '3. Credencial PVC', icon: CreditCard },
                 { id: 'litter', label: '4. Camada', icon: Baby },
                 { id: 'permanente', label: '5. Permanente', icon: FileCheck2 },
-                { id: 'tree', label: '6. Árbol 4G', icon: Dna },
+                { id: 'tree', label: '6. Árbol 3G–8G', icon: Dna },
               ].map((tab) => {
                 const Icon = tab.icon;
                 const active = side === tab.id;
@@ -1445,7 +1445,7 @@ export const PedigreeCertificateModal: React.FC<PedigreeCertificateModalProps> =
                 </h4>
               </div>
               <p className="text-xs text-neutral-300 leading-relaxed">
-                La consulta visual y árbol genealógico de 4 generaciones está verificada en pantalla. La emisión e impresión PDF/JPG está reservada a la Presidencia INBR y Representantes autorizados.
+                La consulta visual y árbol genealógico de hasta 8 generaciones está verificada en pantalla. La emisión e impresión PDF/JPG está reservada a la Presidencia INBR y Representantes autorizados.
               </p>
               <div className="flex flex-col sm:flex-row gap-3 pt-2">
                 <button

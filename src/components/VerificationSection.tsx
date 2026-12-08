@@ -244,7 +244,7 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
                   className="flex items-center gap-2 px-5 py-3 rounded-xl text-xs sm:text-sm font-bold text-[#FFE885] bg-[#1E190E] border-2 border-[#D4AF37] hover:bg-[#2A2214] active:scale-95 transition-all cursor-pointer shadow"
                 >
                   <Dna className="w-4 h-4 text-[#D4AF37]" />
-                  <span>{showInteractiveTree ? 'Ocultar Árbol' : 'Árbol Genealógico (4G)'}</span>
+                  <span>{showInteractiveTree ? 'Ocultar Árbol' : 'Árbol Genealógico (3G–8G)'}</span>
                 </button>
               </div>
             </div>
