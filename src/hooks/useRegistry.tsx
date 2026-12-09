@@ -921,16 +921,69 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const recordsToInsert = Array.from(dedupedRecordsMap.values());
 
-    const formatRlsError = (rawMsg?: string): string | undefined => {
-      if (!rawMsg) return rawMsg;
+    const formatRlsError = (rawMsg?: string, serverNote?: string): string | undefined => {
+      if (!rawMsg) return serverNote || rawMsg;
       if (/row-level security policy/i.test(rawMsg)) {
-        return 'Supabase bloqueó la escritura por política de seguridad (RLS). Si estás en el enlace publicado, agrega SUPABASE_SERVICE_ROLE_KEY en Secrets y vuelve a publicar; si estás en desarrollo, recarga la página (Ctrl+F5) para actualizar la app.';
+        const detail = serverNote ? ` (Detalle: ${serverNote})` : '';
+        return `Supabase bloqueó la escritura por política de seguridad (RLS)${detail}. Si estás en el enlace publicado, configura SUPABASE_SERVICE_ROLE_KEY en Secrets y vuelve a publicar; si estás en desarrollo, recarga la página (Ctrl+F5).`;
       }
-      return rawMsg;
+      return serverNote ? `${serverNote} — ${rawMsg}` : rawMsg;
+    };
+
+    const postChunkWithRetry = async (chunk: any[]) => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch('/api/registry/batch-upsert', {
+            method: 'POST',
+            cache: 'no-store',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ records: chunk }),
+          });
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          let json: any = null;
+          if (ct.includes('application/json')) {
+            try {
+              json = await res.json();
+            } catch {}
+          } else {
+            const textPreview = await res.text().catch(() => '');
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 1200));
+              continue;
+            }
+            const isAuthPage = /cookie_check|forbidden|accounts\.google/i.test(textPreview);
+            return {
+              ok: false,
+              status: res.status,
+              json: null,
+              isHtml: true,
+              note: isAuthPage
+                ? 'Tu sesión de vista previa expiró (respondió página de verificación). Recarga la página con Ctrl+F5'
+                : `El servidor respondió HTML (${res.status}) en lugar de JSON (puede estar reiniciando). Recarga con Ctrl+F5`,
+            };
+          }
+          return { ok: res.ok, status: res.status, json, isHtml: false, note: undefined };
+        } catch (err: any) {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 1200));
+            continue;
+          }
+          return {
+            ok: false,
+            status: 0,
+            json: null,
+            isHtml: false,
+            note: `Error de red llamando al servidor (${err?.message || 'Failed to fetch'})`,
+          };
+        }
+      }
+      return { ok: false, status: 0, json: null, isHtml: false, note: 'Sin respuesta del servidor' };
     };
 
     let supabaseSaved = 0;
     let firstSupabaseError: string | undefined;
+    let lastServerNote: string | undefined;
 
     // 1. Primary path: byte-safe chunked server-side service_role upsert (/api/registry/batch-upsert)
     const serverChunks: any[][] = [];
@@ -958,54 +1011,46 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const failedServerRecords: any[] = [];
     let abortAnonFallback = false;
     for (const chunk of serverChunks) {
-      try {
-        const serverRes = await fetch('/api/registry/batch-upsert', {
-          method: 'POST',
-          cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ records: chunk }),
-        });
-        let sJson: any = null;
-        try {
-          sJson = await serverRes.json();
-        } catch {}
+      const result = await postChunkWithRetry(chunk);
+      if (result.note && !lastServerNote) lastServerNote = result.note;
 
-        if (serverRes.ok) {
-          if (typeof sJson?.savedCount === 'number' && sJson.savedCount > 0) {
-            supabaseSaved += sJson.savedCount;
-            if (sJson.errorMessage && !firstSupabaseError) {
-              firstSupabaseError = formatRlsError(sJson.errorMessage);
-            }
-            if (typeof sJson.totalInDb === 'number') setSupabaseTotalCount(sJson.totalInDb);
-          } else {
-            if (sJson?.errorMessage && !firstSupabaseError) {
-              firstSupabaseError = formatRlsError(sJson.errorMessage);
-            }
-            if (serverRes.status !== 200) {
-              failedServerRecords.push(...chunk);
-            } else {
-              abortAnonFallback = true;
-            }
+      if (result.ok && result.json) {
+        if (typeof result.json.savedCount === 'number' && result.json.savedCount > 0) {
+          supabaseSaved += result.json.savedCount;
+          if (result.json.errorMessage && !firstSupabaseError) {
+            firstSupabaseError = formatRlsError(result.json.errorMessage);
           }
+          if (typeof result.json.totalInDb === 'number') setSupabaseTotalCount(result.json.totalInDb);
         } else {
-          const srvMsg = formatRlsError(
-            sJson?.errorMessage || sJson?.error || `Error HTTP ${serverRes.status} del servidor`
-          );
-          if (!firstSupabaseError) firstSupabaseError = srvMsg;
-          if (serverRes.status === 404) {
-            failedServerRecords.push(...chunk);
-          } else {
-            abortAnonFallback = true;
-            break;
+          if (result.json.errorMessage && !firstSupabaseError) {
+            firstSupabaseError = formatRlsError(result.json.errorMessage);
           }
+          abortAnonFallback = true;
         }
-      } catch (serverErr) {
-        console.warn('Server batch-upsert chunk fallback to direct Supabase:', serverErr);
+      } else if (result.json && (result.status === 422 || result.status === 503 || result.json.code === 'MISSING_SERVICE_ROLE_KEY')) {
+        firstSupabaseError =
+          result.json.errorMessage ||
+          result.json.error ||
+          'Falta configurar SUPABASE_SERVICE_ROLE_KEY en Secrets del servidor.';
+        abortAnonFallback = true;
+        break;
+      } else if (result.status === 404 || result.status === 0 || result.isHtml) {
+        if (result.note && !firstSupabaseError) {
+          firstSupabaseError = result.note;
+        }
         failedServerRecords.push(...chunk);
+      } else {
+        const srvMsg = formatRlsError(
+          result.json?.errorMessage || result.json?.error || `Error HTTP ${result.status} del servidor`,
+          result.note
+        );
+        if (!firstSupabaseError) firstSupabaseError = srvMsg;
+        abortAnonFallback = true;
+        break;
       }
     }
 
-    // 2. Direct Supabase fallback ONLY if endpoint 404/unreachable (never overwrite real server errors)
+    // 2. Direct Supabase fallback ONLY if server endpoint unreachable/HTML (keeps lastServerNote if RLS fails)
     if (failedServerRecords.length > 0 && !abortAnonFallback) {
       const batchSize = 100;
       try {
@@ -1016,7 +1061,9 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             .upsert(batch, { onConflict: 'numero_registro' });
           if (error) {
             console.warn('Supabase batch upsert warning:', error);
-            if (!firstSupabaseError) firstSupabaseError = formatRlsError(error.message);
+            if (!firstSupabaseError || lastServerNote) {
+              firstSupabaseError = formatRlsError(error.message, lastServerNote);
+            }
             for (const singleRow of batch) {
               const { error: singleErr } = await supabase
                 .from('perros')
@@ -1024,7 +1071,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               if (!singleErr) {
                 supabaseSaved += 1;
               } else if (!firstSupabaseError) {
-                firstSupabaseError = formatRlsError(singleErr.message);
+                firstSupabaseError = formatRlsError(singleErr.message, lastServerNote);
               }
             }
           } else {
@@ -1034,7 +1081,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } catch (err: any) {
         console.warn('Network error saving to Supabase:', err);
         if (!firstSupabaseError) {
-          firstSupabaseError = formatRlsError(err?.message || 'Error de red al guardar en Supabase');
+          firstSupabaseError = formatRlsError(err?.message || 'Error de red al guardar en Supabase', lastServerNote);
         }
       }
     }
@@ -1121,7 +1168,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           if (serverRes.ok && sJson?.success) {
             updatedViaServer = true;
             notInDbYet = Boolean(sJson.notInDbYet);
-          } else if (serverRes.status === 503 || (!serverRes.ok && sJson?.error)) {
+          } else if (serverRes.status === 422 || serverRes.status === 503 || (!serverRes.ok && sJson?.error)) {
             return { success: false, error: sJson?.error || `Error HTTP ${serverRes.status} actualizando en servidor.` };
           }
         } catch (srvErr) {
@@ -1205,7 +1252,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         } catch {}
         if (srvRes.ok && sJson?.success) {
           deletedViaServer = true;
-        } else if (srvRes.status === 503 || (!srvRes.ok && sJson?.error)) {
+        } else if (srvRes.status === 422 || srvRes.status === 503 || (!srvRes.ok && sJson?.error)) {
           return { success: false, error: sJson?.error || `Error HTTP ${srvRes.status} al eliminar en servidor.` };
         }
       } catch (srvErr) {
@@ -1247,7 +1294,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (res.ok && json?.success) {
           handledByServer = true;
           deletedCount = Number(json.deletedCount) || 0;
-        } else if (res.status === 503 || (!res.ok && json?.error)) {
+        } else if (res.status === 422 || res.status === 503 || (!res.ok && json?.error)) {
           return { success: false, error: json?.error || `Error HTTP ${res.status} al limpiar.` };
         }
       } catch {}
@@ -1289,7 +1336,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         } catch {}
         if (srvRes.ok && sJson?.success) {
           clearedViaServer = true;
-        } else if (srvRes.status === 503 || (!srvRes.ok && sJson?.error)) {
+        } else if (srvRes.status === 422 || srvRes.status === 503 || (!srvRes.ok && sJson?.error)) {
           return { success: false, error: sJson?.error || `Error HTTP ${srvRes.status} vaciando base de datos.` };
         }
       } catch (srvErr) {

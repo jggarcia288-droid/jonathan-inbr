@@ -443,8 +443,9 @@ async function startServer() {
 
   const ensureSupabaseAdmin = (res: express.Response, opts?: { requireServiceRole?: boolean }) => {
     if (!supabaseAdmin || (opts?.requireServiceRole && !HAS_SERVICE_ROLE_KEY)) {
-      res.status(503).json({
+      res.status(422).json({
         success: false,
+        code: 'MISSING_SERVICE_ROLE_KEY',
         error:
           'Falta configurar SUPABASE_SERVICE_ROLE_KEY en las variables de entorno / Secrets del servidor para guardar o eliminar en Supabase.',
         errorMessage:
@@ -457,6 +458,7 @@ async function startServer() {
 
   // Healthcheck endpoint
   app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.json({
       status: 'ok',
       hasApiKey: Boolean(geminiApiKey),

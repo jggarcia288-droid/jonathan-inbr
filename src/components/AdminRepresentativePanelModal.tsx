@@ -250,8 +250,12 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    fetch('/api/health', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
+    fetch('/api/health', { cache: 'no-store', credentials: 'same-origin' })
+      .then(async (r) => {
+        const ct = (r.headers.get('content-type') || '').toLowerCase();
+        if (!ct.includes('application/json')) return null;
+        return r.ok ? r.json() : null;
+      })
       .then((data) => {
         if (!active || !data) return;
         setServerWriteKeyMissing(data.hasServiceRoleKey === false);

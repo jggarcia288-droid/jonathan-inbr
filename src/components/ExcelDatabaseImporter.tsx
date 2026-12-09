@@ -93,22 +93,30 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [serverWriteKeyMissing, setServerWriteKeyMissing] = useState<boolean>(false);
+  const [serverSessionExpired, setServerSessionExpired] = useState<boolean>(false);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     let active = true;
-    fetch('/api/health', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (active && data && data.hasServiceRoleKey === false) {
-          setServerWriteKeyMissing(true);
-        } else if (active && data?.hasServiceRoleKey === true) {
-          setServerWriteKeyMissing(false);
+    fetch('/api/health', { cache: 'no-store', credentials: 'same-origin' })
+      .then(async (r) => {
+        const ct = (r.headers.get('content-type') || '').toLowerCase();
+        if (!ct.includes('application/json')) {
+          if (active) setServerSessionExpired(true);
+          return null;
         }
+        return r.ok ? r.json() : null;
       })
-      .catch(() => {});
+      .then((data) => {
+        if (!active || !data) return;
+        setServerSessionExpired(false);
+        setServerWriteKeyMissing(data.hasServiceRoleKey === false);
+      })
+      .catch(() => {
+        if (active) setServerSessionExpired(true);
+      });
     return () => {
       active = false;
     };
@@ -1270,11 +1278,35 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
             </div>
             <div className="p-3.5 rounded-xl bg-[#0D0D0D] border border-neutral-800 flex items-center justify-between">
               <span className="text-xs text-neutral-400">Estado de Sincronización:</span>
-              <span className="text-xs font-bold text-emerald-400 font-mono flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> SUPABASE DIRECTO
-              </span>
+              {serverWriteKeyMissing ? (
+                <span className="text-xs font-bold text-rose-400 font-mono flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5" /> FALTA LLAVE SERVIDOR
+                </span>
+              ) : serverSessionExpired ? (
+                <span className="text-xs font-bold text-amber-400 font-mono flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5" /> RECARGAR (CTRL+F5)
+                </span>
+              ) : (
+                <span className="text-xs font-bold text-emerald-400 font-mono flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> SUPABASE DIRECTO
+                </span>
+              )}
             </div>
           </div>
+
+          {serverSessionExpired && !serverWriteKeyMissing && (
+            <div className="p-4 rounded-2xl bg-amber-950/80 border-2 border-amber-500 text-amber-100 text-xs flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <strong className="block text-amber-200 text-sm">
+                  La sesión de esta pestaña expiró o el servidor se acaba de reactivar
+                </strong>
+                <p className="text-amber-200/90 leading-relaxed">
+                  El navegador no pudo comunicarse con la ruta de guardado del servidor. Presiona <span className="font-mono font-bold text-white">Ctrl + F5</span> (o <span className="font-mono font-bold text-white">F5</span>) para recargar la página antes de importar.
+                </p>
+              </div>
+            </div>
+          )}
 
           {serverWriteKeyMissing && (
             <div className="p-4 rounded-2xl bg-rose-950/80 border-2 border-rose-500 text-rose-100 text-xs flex items-start gap-3">
