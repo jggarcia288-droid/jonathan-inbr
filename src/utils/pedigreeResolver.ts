@@ -74,10 +74,33 @@ export function isPlaceholderAncestor(val?: string | null): boolean {
     n === '—' ||
     n === '-' ||
     n === 'N/A' ||
+    n === 'NA' ||
     n === 'NONE' ||
     n === 'NO' ||
+    n === 'S/R' ||
+    n === 'SR' ||
+    n === 'S/P' ||
+    n === 'SP' ||
+    n === 'S/M' ||
+    n === 'SM' ||
+    n === 'S/PADRES' ||
+    n === 'N/R' ||
+    n === 'NR' ||
+    n === 'P/R' ||
+    n === 'PR' ||
+    n === 'DESC' ||
+    n === 'DESC.' ||
+    n === 'SIN REG' ||
+    n === 'SIN REG.' ||
     n === 'SIN REGISTRO' ||
+    n === 'SIN PADRE' ||
+    n === 'SIN MADRE' ||
+    n === 'SIN PADRES' ||
+    n === 'NO REG' ||
+    n === 'NO REG.' ||
     n === 'NO REGISTRADO' ||
+    n === 'POR REG' ||
+    n === 'POR REG.' ||
     n === 'POR REGISTRAR' ||
     n === 'DESCONOCIDO' ||
     n === 'ANCESTRO DESCONOCIDO' ||
@@ -343,6 +366,74 @@ function emptyPedigreeNode(): PedigreeNode {
   };
 }
 
+function unwrapGenogramEntry(val: unknown): { name: string; reg: string; color: string; titles: string[] } {
+  if (!val) return { name: '', reg: '', color: '', titles: [] };
+  if (typeof val === 'string') {
+    return { name: isPlaceholderAncestor(val) ? '' : val.trim(), reg: '', color: '', titles: [] };
+  }
+  if (typeof val === 'object') {
+    const obj = val as Record<string, any>;
+    const rawName = typeof obj.name === 'string' ? obj.name.trim() : '';
+    const rawReg = typeof obj.reg === 'string' ? obj.reg.trim() : typeof obj.regNumber === 'string' ? obj.regNumber.trim() : '';
+    const rawColor = typeof obj.color === 'string' ? obj.color.trim() : '';
+    const titles = Array.isArray(obj.titles) ? obj.titles : [];
+    return {
+      name: isPlaceholderAncestor(rawName) ? '' : rawName,
+      reg: isPlaceholderAncestor(rawReg) ? '' : rawReg,
+      color: rawColor,
+      titles,
+    };
+  }
+  return { name: '', reg: '', color: '', titles: [] };
+}
+
+function isGenericColor(val?: string | null): boolean {
+  const n = normalizePedigreeText(val);
+  return (
+    !n ||
+    n === 'XXX' ||
+    n === 'X' ||
+    n === 'N/A' ||
+    n === 'NO' ||
+    n === 'NONE' ||
+    n === '-' ||
+    n === '—' ||
+    n === 'SIN ESPECIFICAR' ||
+    n === 'ESTANDAR OFICIAL' ||
+    n === 'POR REGISTRAR'
+  );
+}
+
+function resolveCuratedColor(primary?: string | null, fallback?: string | null): string {
+  if (primary && !isGenericColor(primary)) return primary.trim();
+  if (fallback && !isGenericColor(fallback)) return fallback.trim();
+  return 'Por registrar';
+}
+
+function extractExtraAncestorMap(extraFields?: Record<string, string>) {
+  const map = new Map<string, string>();
+  if (!extraFields) return map;
+  for (const [k, v] of Object.entries(extraFields)) {
+    if (!v || typeof v !== 'string') continue;
+    const nk = normalizePedigreeAlnum(k);
+    const val = v.trim();
+    if (!nk || !val) continue;
+    if (!map.has(nk)) map.set(nk, val);
+  }
+  return map;
+}
+
+function pickExtra(map: Map<string, string>, keys: string[], allowColor = false): string {
+  for (const k of keys) {
+    const val = map.get(k);
+    if (!val) continue;
+    if (allowColor ? !isGenericColor(val) : !isPlaceholderAncestor(val)) {
+      return val;
+    }
+  }
+  return '';
+}
+
 export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): EightGenPedigree {
   const { findAncestor, hasReg } = createAncestorLookup(allDogs);
   const rootVisited = new Set<string>();
@@ -352,12 +443,14 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
 
   const safeDisplayReg = (reg?: string | null): string => {
     if (!reg || isPlaceholderAncestor(reg)) return '';
-    const trimmed = reg.trim();
+    const trimmed = String(reg).trim();
     const upper = normalizePedigreeText(trimmed);
     if (/^(GENOREF-|INBR-TMP-|INBR-EXCEL-|SIN-FOLIO-)/.test(upper)) return '';
     if (/^REG-/.test(upper) && !hasReg(trimmed)) return '';
     return trimmed;
   };
+
+  const extraMap = extractExtraAncestorMap(dog.extraFields);
 
   // Resolve Gen 1 (Sire & Dam)
   const sireVisited = new Set(rootVisited);
@@ -388,33 +481,42 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
   const genogramSire = dog.genogram?.sire;
   const genogramDam = dog.genogram?.dam;
 
+  const extraSireColor = pickExtra(extraMap, ['COLORPADRE1', 'COLORPADRE', 'COLORSIRES', 'COLORSIRE'], true);
+  const extraDamColor = pickExtra(extraMap, ['COLORMADRE2', 'COLORMADRE1', 'COLORMADRE', 'COLORDAM'], true);
+
   const sire: PedigreeNode = {
-    name: sireObj?.name || explicitSireName || genogramSire?.name || 'SIN REGISTRO',
+    name: sireObj?.name || explicitSireName || unwrapGenogramEntry(genogramSire).name || 'SIN REGISTRO',
     regNumber: safeDisplayReg(sireObj?.regNumber) || explicitSireReg || safeDisplayReg(genogramSire?.reg) || '—',
-    color: sireObj?.color || 'Por registrar',
+    color: resolveCuratedColor(sireObj?.color, extraSireColor),
     breed: sireObj?.breed || dog.breed,
     titles: sireObj?.titles || genogramSire?.titles || [],
     dogRecord: sireObj,
   };
 
   const dam: PedigreeNode = {
-    name: damObj?.name || explicitDamName || genogramDam?.name || 'SIN REGISTRO',
+    name: damObj?.name || explicitDamName || unwrapGenogramEntry(genogramDam).name || 'SIN REGISTRO',
     regNumber: safeDisplayReg(damObj?.regNumber) || explicitDamReg || safeDisplayReg(genogramDam?.reg) || '—',
-    color: damObj?.color || 'Por registrar',
+    color: resolveCuratedColor(damObj?.color, extraDamColor),
     breed: damObj?.breed || dog.breed,
     titles: damObj?.titles || genogramDam?.titles || [],
     dogRecord: damObj,
   };
 
-  // Helper to resolve a child's parent (Sire or Dam) strictly from DB + optional curated genogram node
+  // Helper to resolve a child's parent (Sire or Dam) strictly from DB + optional curated genogram/extraFields node
   const resolveParent = (
     childObj: DogRecord | undefined,
     side: 'sire' | 'dam',
     branchVisited: Set<string>,
-    curatedName?: string,
-    curatedReg?: string
+    curatedVal?: unknown,
+    curatedReg?: string,
+    curatedColor?: string
   ): { node: PedigreeNode; record?: DogRecord; nextVisited: Set<string> } => {
-    if (!childObj && !curatedName && !curatedReg) {
+    const unwrapped = unwrapGenogramEntry(curatedVal);
+    const curatedName = unwrapped.name;
+    const effectiveCuratedReg = curatedReg || unwrapped.reg;
+    const effectiveCuratedColor = curatedColor || unwrapped.color;
+
+    if (!childObj && !curatedName && !effectiveCuratedReg) {
       return { node: emptyPedigreeNode(), record: undefined, nextVisited: branchVisited };
     }
 
@@ -429,9 +531,9 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
         findAncestor(refName, childObj, branchVisited, side);
     }
 
-    if (!found && (curatedName || curatedReg)) {
+    if (!found && (curatedName || effectiveCuratedReg)) {
       found =
-        findAncestor(safeDisplayReg(curatedReg) || undefined, childObj, branchVisited, side) ||
+        findAncestor(safeDisplayReg(effectiveCuratedReg) || undefined, childObj, branchVisited, side) ||
         findAncestor(curatedName, childObj, branchVisited, side);
     }
 
@@ -443,7 +545,7 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
     const rawFallbackName = !isPlaceholderAncestor(refName)
       ? refName!.trim()
       : !isPlaceholderAncestor(curatedName)
-      ? curatedName!.trim()
+      ? curatedName
       : '';
 
     const { base: cleanedFallbackBase, paren: fallbackParen } = extractParenContent(rawFallbackName);
@@ -453,7 +555,7 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
     const fallbackName = parenIsColor || parenIsFolio ? cleanedFallbackBase : rawFallbackName;
     const fallbackReg =
       safeDisplayReg(refReg) ||
-      safeDisplayReg(curatedReg) ||
+      safeDisplayReg(effectiveCuratedReg) ||
       (parenIsFolio ? fallbackParen.toUpperCase() : '') ||
       '—';
 
@@ -467,9 +569,9 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
       node: {
         name: found?.name || fallbackName || 'SIN REGISTRO',
         regNumber: safeDisplayReg(found?.regNumber) || fallbackReg || '—',
-        color: found?.color || (parenIsColor ? fallbackParen : 'Por registrar'),
+        color: resolveCuratedColor(found?.color, effectiveCuratedColor || (parenIsColor ? fallbackParen : '')),
         breed: found?.breed || childObj?.breed || dog.breed,
-        titles: found?.titles || [],
+        titles: (found?.titles && found.titles.length > 0 ? found.titles : unwrapped.titles) || [],
         dogRecord: found,
       },
     };
@@ -482,8 +584,7 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
     for (let i = 0; i < prevResolved.length; i++) {
       const parent = prevResolved[i];
       if (!parent.record) {
-        const empty = emptyPedigreeNode();
-        out.push({ node: empty, record: undefined, nextVisited: parent.nextVisited });
+        out.push({ node: emptyPedigreeNode(), record: undefined, nextVisited: parent.nextVisited });
         out.push({ node: emptyPedigreeNode(), record: undefined, nextVisited: parent.nextVisited });
       } else {
         out.push(resolveParent(parent.record, 'sire', parent.nextVisited));
@@ -493,26 +594,89 @@ export function buildEightGenPedigree(dog: DogRecord, allDogs: DogRecord[]): Eig
     return out;
   };
 
-  // Resolve Gen 2: 4 Grandparents
-  const ssRes = resolveParent(sireObj, 'sire', sireVisited, genogramSire?.sire?.name, genogramSire?.sire?.reg);
-  const sdRes = resolveParent(sireObj, 'dam', sireVisited, genogramSire?.dam?.name, genogramSire?.dam?.reg);
-  const dsRes = resolveParent(damObj, 'sire', damVisited, genogramDam?.sire?.name, genogramDam?.sire?.reg);
-  const ddRes = resolveParent(damObj, 'dam', damVisited, genogramDam?.dam?.name, genogramDam?.dam?.reg);
+  // Resolve Gen 2: 4 Grandparents (supporting genogram + ABUELO* extraFields + COLORABUELO* colors)
+  const ssExtraName = pickExtra(extraMap, ['ABUELOPATERNO1', 'ABUELOPATERNO', 'ABUELOP1', 'ABUELOP', 'SIRESIRE']);
+  const sdExtraName = pickExtra(extraMap, ['ABUELAPATERNA1', 'ABUELAPATERNA', 'ABUELAP1', 'ABUELAP', 'SIREDAM']);
+  const dsExtraName = pickExtra(extraMap, ['ABUELOMATERNO2', 'ABUELOMATERNO1', 'ABUELOMATERNO', 'ABUELOM2', 'ABUELOM', 'DAMSIRE']);
+  const ddExtraName = pickExtra(extraMap, ['ABUELAMATERNA2', 'ABUELAMATERNA1', 'ABUELAMATERNA', 'ABUELAM2', 'ABUELAM', 'DAMDAM']);
 
-  // Resolve Gen 3: 8 Great-Grandparents
+  const ssExtraColor = pickExtra(extraMap, ['COLORABUELOPATERNO1', 'COLORABUELOPATERNO', 'COLORABUELOP1', 'COLORABUELOP', 'COLORSIRESIRE'], true);
+  const sdExtraColor = pickExtra(extraMap, ['COLORABUELAPATERNA1', 'COLORABUELAPATERNA', 'COLORABUELAP1', 'COLORABUELAP', 'COLORSIREDAM'], true);
+  const dsExtraColor = pickExtra(extraMap, ['COLORABUELOMATERNO2', 'COLORABUELOMATERNO', 'COLORABUELOM2', 'COLORABUELOM', 'COLORDAMSIRE'], true);
+  const ddExtraColor = pickExtra(extraMap, ['COLORABUELAMATERNA2', 'COLORABUELAMATERNA', 'COLORABUELAM2', 'COLORABUELAM', 'COLORDAMDAM'], true);
+
+  const ssCurated = unwrapGenogramEntry(genogramSire?.sire);
+  const sdCurated = unwrapGenogramEntry(genogramSire?.dam);
+  const dsCurated = unwrapGenogramEntry(genogramDam?.sire);
+  const ddCurated = unwrapGenogramEntry(genogramDam?.dam);
+
+  const ssRes = resolveParent(sireObj, 'sire', sireVisited, ssCurated.name || ssExtraName, ssCurated.reg, ssExtraColor || ssCurated.color);
+  const sdRes = resolveParent(sireObj, 'dam', sireVisited, sdCurated.name || sdExtraName, sdCurated.reg, sdExtraColor || sdCurated.color);
+  const dsRes = resolveParent(damObj, 'sire', damVisited, dsCurated.name || dsExtraName, dsCurated.reg, dsExtraColor || dsCurated.color);
+  const ddRes = resolveParent(damObj, 'dam', damVisited, ddCurated.name || ddExtraName, ddCurated.reg, ddExtraColor || ddCurated.color);
+
+  // Resolve Gen 3: 8 Great-Grandparents (supporting genogram string/object nodes + BISABUELO* extraFields + COLORBISABUELO* colors)
   const g3Sources = [
-    { parent: ssRes, side: 'sire' as const, curated: genogramSire?.sire?.sire },
-    { parent: ssRes, side: 'dam' as const, curated: genogramSire?.sire?.dam },
-    { parent: sdRes, side: 'sire' as const, curated: genogramSire?.dam?.sire },
-    { parent: sdRes, side: 'dam' as const, curated: genogramSire?.dam?.dam },
-    { parent: dsRes, side: 'sire' as const, curated: genogramDam?.sire?.sire },
-    { parent: dsRes, side: 'dam' as const, curated: genogramDam?.sire?.dam },
-    { parent: ddRes, side: 'sire' as const, curated: genogramDam?.dam?.sire },
-    { parent: ddRes, side: 'dam' as const, curated: genogramDam?.dam?.dam },
+    {
+      parent: ssRes,
+      side: 'sire' as const,
+      curated: unwrapGenogramEntry(genogramSire?.sire?.sire).name || pickExtra(extraMap, ['BISABUELOP1', 'BISABUELOPATERNO1', 'BISABUELOSS', 'G31']),
+      curatedReg: unwrapGenogramEntry(genogramSire?.sire?.sire).reg,
+      curatedColor: pickExtra(extraMap, ['COLORBISABUELOP1', 'COLORBISABUELOPATERNO1', 'COLORG31'], true),
+    },
+    {
+      parent: ssRes,
+      side: 'dam' as const,
+      curated: unwrapGenogramEntry(genogramSire?.sire?.dam).name || pickExtra(extraMap, ['BISABUELAP1', 'BISABUELAPATERNA1', 'BISABUELOSD', 'G32']),
+      curatedReg: unwrapGenogramEntry(genogramSire?.sire?.dam).reg,
+      curatedColor: pickExtra(extraMap, ['COLORBISABUELAP1', 'COLORBISABUELAPATERNA1', 'COLORG32'], true),
+    },
+    {
+      parent: sdRes,
+      side: 'sire' as const,
+      curated: unwrapGenogramEntry(genogramSire?.dam?.sire).name || pickExtra(extraMap, ['BISABUELOM1', 'BISABUELOPM1', 'BISABUELODS', 'G33']),
+      curatedReg: unwrapGenogramEntry(genogramSire?.dam?.sire).reg,
+      curatedColor: pickExtra(extraMap, ['COLORBISABUELOM1', 'COLORBISABUELOPM1', 'COLORG33'], true),
+    },
+    {
+      parent: sdRes,
+      side: 'dam' as const,
+      curated: unwrapGenogramEntry(genogramSire?.dam?.dam).name || pickExtra(extraMap, ['BISABUELAM1', 'BISABUELAMM1', 'BISABUELODD', 'G34']),
+      curatedReg: unwrapGenogramEntry(genogramSire?.dam?.dam).reg,
+      curatedColor: pickExtra(extraMap, ['COLORBISABUELAM1', 'COLORBISABUELAMM1', 'COLORG34'], true),
+    },
+    {
+      parent: dsRes,
+      side: 'sire' as const,
+      curated: unwrapGenogramEntry(genogramDam?.sire?.sire).name || pickExtra(extraMap, ['BISABUELOP2', 'BISABUELOMATERNO1', 'BISABUELOMS', 'G35']),
+      curatedReg: unwrapGenogramEntry(genogramDam?.sire?.sire).reg,
+      curatedColor: pickExtra(extraMap, ['COLORBISABUELOP2', 'COLORBISABUELOMATERNO1', 'COLORG35'], true),
+    },
+    {
+      parent: dsRes,
+      side: 'dam' as const,
+      curated: unwrapGenogramEntry(genogramDam?.sire?.dam).name || pickExtra(extraMap, ['BISABUELAP2', 'BISABUELAMATERNA1', 'BISABUELOMD', 'G36']),
+      curatedReg: unwrapGenogramEntry(genogramDam?.sire?.dam).reg,
+      curatedColor: pickExtra(extraMap, ['COLORBISABUELAP2', 'COLORBISABUELAMATERNA1', 'COLORG36'], true),
+    },
+    {
+      parent: ddRes,
+      side: 'sire' as const,
+      curated: unwrapGenogramEntry(genogramDam?.dam?.sire).name || pickExtra(extraMap, ['BISABUELOM2', 'BISABUELOMATERNO2', 'G37']),
+      curatedReg: unwrapGenogramEntry(genogramDam?.dam?.sire).reg,
+      curatedColor: pickExtra(extraMap, ['COLORBISABUELOM2', 'COLORBISABUELOMATERNO2', 'COLORG37'], true),
+    },
+    {
+      parent: ddRes,
+      side: 'dam' as const,
+      curated: unwrapGenogramEntry(genogramDam?.dam?.dam).name || pickExtra(extraMap, ['BISABUELAM2', 'BISABUELAMATERNA2', 'G38']),
+      curatedReg: unwrapGenogramEntry(genogramDam?.dam?.dam).reg,
+      curatedColor: pickExtra(extraMap, ['COLORBISABUELAM2', 'COLORBISABUELAMATERNA2', 'COLORG38'], true),
+    },
   ];
 
   const g3Resolved = g3Sources.map((src) =>
-    resolveParent(src.parent.record, src.side, src.parent.nextVisited, src.curated)
+    resolveParent(src.parent.record, src.side, src.parent.nextVisited, src.curated, src.curatedReg, src.curatedColor)
   );
   const g3: PedigreeNode[] = g3Resolved.map((r) => r.node);
 

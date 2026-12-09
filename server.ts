@@ -56,6 +56,8 @@ const SUPABASE_URL = (
   'https://glyqawudervvqnxbdybp.supabase.co'
 ).trim();
 
+const HAS_SERVICE_ROLE_KEY = Boolean((process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim());
+
 const SUPABASE_ADMIN_KEY = (
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_ANON_KEY ||
@@ -71,9 +73,9 @@ const supabaseAdmin =
       })
     : null;
 
-if (!supabaseAdmin) {
+if (!supabaseAdmin || !HAS_SERVICE_ROLE_KEY) {
   console.warn(
-    '[INBR Server] Advertencia: SUPABASE_SERVICE_ROLE_KEY no está configurada. El servidor iniciará, pero las rutas administrativas de Supabase devolverán 503 hasta configurarla.'
+    '[INBR Server] Advertencia: SUPABASE_SERVICE_ROLE_KEY no está configurada. Las escrituras/eliminaciones administrativas en Supabase devolverán 503 hasta configurarla.'
   );
 }
 
@@ -439,11 +441,14 @@ async function startServer() {
       })
     : null;
 
-  const ensureSupabaseAdmin = (res: express.Response) => {
-    if (!supabaseAdmin) {
+  const ensureSupabaseAdmin = (res: express.Response, opts?: { requireServiceRole?: boolean }) => {
+    if (!supabaseAdmin || (opts?.requireServiceRole && !HAS_SERVICE_ROLE_KEY)) {
       res.status(503).json({
         success: false,
-        error: 'Falta configurar SUPABASE_SERVICE_ROLE_KEY en las variables de entorno del servidor.',
+        error:
+          'Falta configurar SUPABASE_SERVICE_ROLE_KEY en las variables de entorno / Secrets del servidor para guardar o eliminar en Supabase.',
+        errorMessage:
+          'Falta configurar SUPABASE_SERVICE_ROLE_KEY en las variables de entorno / Secrets del servidor para guardar o eliminar en Supabase.',
       });
       return null;
     }
@@ -456,7 +461,7 @@ async function startServer() {
       status: 'ok',
       hasApiKey: Boolean(geminiApiKey),
       supabaseConfigured: Boolean(supabaseAdmin),
-      hasServiceRoleKey: Boolean((process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim()),
+      hasServiceRoleKey: HAS_SERVICE_ROLE_KEY,
       timestamp: new Date().toISOString(),
     });
   });
@@ -464,7 +469,7 @@ async function startServer() {
   // Storage Upload endpoint (bypasses browser Storage RLS using service_role key)
   app.post('/api/storage/upload', async (req, res) => {
     try {
-      const client = ensureSupabaseAdmin(res);
+      const client = ensureSupabaseAdmin(res, { requireServiceRole: true });
       if (!client) return;
 
       const { imageBase64, filename, bucket = 'fotos-registros', contentType = 'image/jpeg' } = req.body;
@@ -516,7 +521,7 @@ async function startServer() {
   app.post('/api/registry/batch-upsert', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
-      const client = ensureSupabaseAdmin(res);
+      const client = ensureSupabaseAdmin(res, { requireServiceRole: true });
       if (!client) return;
       const { records } = req.body;
       if (!Array.isArray(records) || records.length === 0) {
@@ -524,31 +529,36 @@ async function startServer() {
         return;
       }
 
-      const sanitizedRaw = records
-        .filter((r: any) => r && typeof r.numero_registro === 'string' && r.numero_registro.trim().length > 0)
-        .map((r: any) => {
-          const baseRow: Record<string, any> = {
-            numero_registro: String(r.numero_registro).replace(/\*/g, '').trim().toUpperCase(),
-            nombre: String(r.nombre || `EJEMPLAR ${r.numero_registro}`).trim().toUpperCase(),
-            raza: String(r.raza || 'SIN ESPECIFICAR').trim(),
-            sexo: String(r.sexo || 'MACHO').toUpperCase().includes('HEMBRA') ? 'HEMBRA' : 'MACHO',
-            color: r.color ? String(r.color).trim() : '',
-            fecha_nac: typeof r.fecha_nac === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.fecha_nac.trim())
-              ? r.fecha_nac.trim()
-              : null,
-            chip: r.chip ? String(r.chip).trim() : null,
-            id_padre: r.id_padre ? String(r.id_padre).trim() : null,
-            id_madre: r.id_madre ? String(r.id_madre).trim() : null,
-            propietario_nombre: r.propietario_nombre ? String(r.propietario_nombre).trim() : null,
-            estado: r.estado || 'APROBADO',
-            tipo_registro: r.tipo_registro === 'GENOGRAMA_REF' ? 'GENOGRAMA_REF' : (r.tipo_registro || 'EXCEL_IMPORT'),
-            paquete_vendido: r.paquete_vendido ? String(r.paquete_vendido) : null,
-          };
-          if (Array.isArray(r.fotos) && r.fotos.length > 0) {
-            baseRow.fotos = r.fotos.filter((u: any) => typeof u === 'string' && u.trim().length > 0);
-          }
-          return baseRow;
-        });
+      const sanitizedRaw = await Promise.all(
+        records
+          .filter((r: any) => r && typeof r.numero_registro === 'string' && r.numero_registro.trim().length > 0)
+          .map(async (r: any) => {
+            const baseRow: Record<string, any> = {
+              numero_registro: String(r.numero_registro).replace(/\*/g, '').trim().toUpperCase(),
+              nombre: String(r.nombre || `EJEMPLAR ${r.numero_registro}`).trim().toUpperCase(),
+              raza: String(r.raza || 'SIN ESPECIFICAR').trim(),
+              sexo: String(r.sexo || 'MACHO').toUpperCase().includes('HEMBRA') ? 'HEMBRA' : 'MACHO',
+              color: r.color ? String(r.color).trim() : '',
+              fecha_nac: typeof r.fecha_nac === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.fecha_nac.trim())
+                ? r.fecha_nac.trim()
+                : null,
+              chip: r.chip ? String(r.chip).trim() : null,
+              id_padre: r.id_padre ? String(r.id_padre).trim() : null,
+              id_madre: r.id_madre ? String(r.id_madre).trim() : null,
+              propietario_nombre: r.propietario_nombre ? String(r.propietario_nombre).trim() : null,
+              estado: r.estado || 'APROBADO',
+              tipo_registro: r.tipo_registro === 'GENOGRAMA_REF' ? 'GENOGRAMA_REF' : (r.tipo_registro || 'EXCEL_IMPORT'),
+              paquete_vendido: r.paquete_vendido ? String(r.paquete_vendido) : null,
+            };
+            if (Array.isArray(r.fotos) && r.fotos.length > 0) {
+              const rawFotos = r.fotos.filter((u: any) => typeof u === 'string' && u.trim().length > 0);
+              if (rawFotos.length > 0) {
+                baseRow.fotos = await offloadInlineImages(rawFotos);
+              }
+            }
+            return baseRow;
+          })
+      );
 
       const sanitizedMap = new Map<string, (typeof sanitizedRaw)[number]>();
       for (const row of sanitizedRaw) {
@@ -604,13 +614,18 @@ async function startServer() {
   app.post('/api/registry/update-dog', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
-      const client = ensureSupabaseAdmin(res);
+      const client = ensureSupabaseAdmin(res, { requireServiceRole: true });
       if (!client) return;
       const { targetReg, dbPatch } = req.body || {};
       const cleanTarget = String(targetReg || '').replace(/\*/g, '').trim().toUpperCase();
       if (!cleanTarget || !dbPatch || typeof dbPatch !== 'object') {
         res.status(400).json({ success: false, error: 'Se requiere targetReg y dbPatch.' });
         return;
+      }
+
+      const safePatch = { ...dbPatch };
+      if (Array.isArray(safePatch.fotos) && safePatch.fotos.length > 0) {
+        safePatch.fotos = await offloadInlineImages(safePatch.fotos);
       }
 
       const variants = Array.from(
@@ -624,7 +639,7 @@ async function startServer() {
 
       let { data: updatedRows, error } = await client
         .from('perros')
-        .update(dbPatch)
+        .update(safePatch)
         .in('numero_registro', variants)
         .select('numero_registro');
 
@@ -632,7 +647,7 @@ async function startServer() {
         const stripped = cleanTarget.replace(/^INBR[-_\s]*/i, '');
         const { data: ilikeRows, error: ilikeErr } = await client
           .from('perros')
-          .update(dbPatch)
+          .update(safePatch)
           .ilike('numero_registro', `%${stripped}`)
           .select('numero_registro');
         if (!ilikeErr && ilikeRows && ilikeRows.length > 0) {
@@ -657,13 +672,111 @@ async function startServer() {
     }
   });
 
-  // Cleanup legacy auto-generated INBR-TMP-* and INBR-EXCEL-* ghost rows without touching real folios
+  app.post('/api/registry/delete-dog', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const client = ensureSupabaseAdmin(res, { requireServiceRole: true });
+      if (!client) return;
+      const { targetReg } = req.body || {};
+      const cleanTarget = String(targetReg || '').replace(/\*/g, '').trim().toUpperCase();
+      if (!cleanTarget) {
+        res.status(400).json({ success: false, error: 'Se requiere targetReg.' });
+        return;
+      }
+
+      const variants = Array.from(
+        new Set([
+          cleanTarget,
+          `*${cleanTarget}*`,
+          cleanTarget.replace(/^INBR[-_\s]*/i, ''),
+          `INBR-${cleanTarget.replace(/^INBR[-_\s]*/i, '')}`,
+        ])
+      ).filter(Boolean);
+
+      const { data: deletedRows, error } = await client
+        .from('perros')
+        .delete()
+        .in('numero_registro', variants)
+        .select('numero_registro');
+
+      if (error) {
+        res.status(500).json({ success: false, error: error.message });
+        return;
+      }
+
+      res.json({ success: true, deletedCount: Array.isArray(deletedRows) ? deletedRows.length : 0 });
+    } catch (err: any) {
+      console.error('[Server Registry] Excepción en delete-dog:', err);
+      res.status(500).json({ success: false, error: err?.message || 'Error eliminando ejemplar' });
+    }
+  });
+
+  app.post('/api/registry/batch-delete', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const client = ensureSupabaseAdmin(res, { requireServiceRole: true });
+      if (!client) return;
+      const { regs } = req.body || {};
+      if (!Array.isArray(regs) || regs.length === 0) {
+        res.json({ success: true, deletedCount: 0 });
+        return;
+      }
+
+      const cleanRegs = Array.from(
+        new Set(regs.map((r: any) => String(r || '').trim()).filter(Boolean))
+      );
+
+      let deletedCount = 0;
+      for (let i = 0; i < cleanRegs.length; i += 100) {
+        const batch = cleanRegs.slice(i, i + 100);
+        const { data: deletedRows, error } = await client
+          .from('perros')
+          .delete()
+          .in('numero_registro', batch)
+          .select('numero_registro');
+        if (error) {
+          res.status(500).json({ success: false, deletedCount, error: error.message });
+          return;
+        }
+        deletedCount += Array.isArray(deletedRows) ? deletedRows.length : 0;
+      }
+
+      res.json({ success: true, deletedCount });
+    } catch (err: any) {
+      console.error('[Server Registry] Excepción en batch-delete:', err);
+      res.status(500).json({ success: false, deletedCount: 0, error: err?.message || 'Error eliminando lote' });
+    }
+  });
+
+  app.post('/api/registry/clear-all', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    try {
+      const client = ensureSupabaseAdmin(res, { requireServiceRole: true });
+      if (!client) return;
+      const { error } = await client
+        .from('perros')
+        .delete()
+        .not('numero_registro', 'is', null);
+
+      if (error) {
+        res.status(500).json({ success: false, error: error.message });
+        return;
+      }
+
+      res.json({ success: true });
+    } catch (err: any) {
+      console.error('[Server Registry] Excepción en clear-all:', err);
+      res.status(500).json({ success: false, error: err?.message || 'Error vaciando base de datos' });
+    }
+  });
+
+  // Cleanup legacy auto-generated INBR-TMP-*, INBR-EXCEL-* ghost rows and duplicate SIN-FOLIO / GENOREF / placeholder rows without touching unique records
   app.post('/api/registry/cleanup-temp-folios', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
-      const client = ensureSupabaseAdmin(res);
+      const client = ensureSupabaseAdmin(res, { requireServiceRole: true });
       if (!client) return;
-      const { data: deletedRows, error } = await client
+      const { data: deletedTempRows, error } = await client
         .from('perros')
         .delete()
         .or('numero_registro.ilike.INBR-TMP-%,numero_registro.ilike.INBR-EXCEL-%')
@@ -674,9 +787,146 @@ async function startServer() {
         return;
       }
 
+      let deletedCount = Array.isArray(deletedTempRows) ? deletedTempRows.length : 0;
+
+      // Also scan all rows to merge & remove duplicate SIN-FOLIO-*, GENOREF-*, and placeholder-folio rows matching an official record
+      const allRows: any[] = [];
+      let from = 0;
+      const pageSize = 1000;
+      while (true) {
+        const { data: pageData, error: pageErr } = await client
+          .from('perros')
+          .select('numero_registro,nombre,chip,propietario_nombre,id_padre,id_madre,fotos,tipo_registro,paquete_vendido')
+          .range(from, from + pageSize - 1);
+        if (pageErr || !pageData || pageData.length === 0) break;
+        allRows.push(...pageData);
+        if (pageData.length < pageSize) break;
+        from += pageSize;
+      }
+
+      const normAlnum = (val?: string | null) =>
+        (val || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '');
+
+      const isBlankParent = (p: string) => !p || p === 'SINREGISTRO' || p === 'XXX' || p === 'NA' || p === 'NO';
+      const isSyntheticRow = (r: any) => {
+        const reg = (r.numero_registro || '').replace(/\*/g, '').trim().toUpperCase();
+        if (!reg) return true;
+        if ((r.tipo_registro || '').toUpperCase() === 'GENOGRAMA_REF') return true;
+        if (/^(SIN-FOLIO-|INBR-EXCEL-|INBR-TMP-|GENOREF-|REG-)/.test(reg)) return true;
+        if (/^(SI|NO|UKC|ABKC|AKC|FCI|AEKC|XXX|N\/A|PENDIENTE.*|EN\s*TRAMITE.*|SIN\s*FOLIO.*|POR\s*REGISTRAR|NINGUNO)$/.test(reg)) {
+          return true;
+        }
+        return false;
+      };
+      const parseMeta = (raw?: string | null) => {
+        if (!raw || typeof raw !== 'string' || !raw.trim().startsWith('{')) return {} as Record<string, any>;
+        try { return JSON.parse(raw) || {}; } catch { return {}; }
+      };
+
+      const isGenericName = (n: string) =>
+        !n || n.startsWith('EJEMPLAR') || n.startsWith('CACHORRO') || n.startsWith('ANCESTRO');
+      const isGenericOwner = (o: string) =>
+        !o || o === 'CRIADEROOFICIALINBR' || o === 'XXX' || o === 'CRIADEROAFILIADOINBR';
+
+      const officials = allRows.filter((r) => !isSyntheticRow(r));
+      const synthetics = allRows.filter((r) => isSyntheticRow(r));
+
+      const byNameMap = new Map<string, any[]>();
+      officials.forEach((r) => {
+        const n = normAlnum(r.nombre);
+        if (isGenericName(n)) return;
+        if (!byNameMap.has(n)) byNameMap.set(n, []);
+        byNameMap.get(n)!.push(r);
+      });
+
+      const synRegsToDelete: string[] = [];
+      for (const syn of synthetics) {
+        const n = normAlnum(syn.nombre);
+        if (isGenericName(n)) continue;
+        const cands = byNameMap.get(n);
+        if (!cands || cands.length === 0) continue;
+
+        const c = (syn.chip || '').replace(/\D/g, '');
+        const o = normAlnum(syn.propietario_nombre);
+        const s = normAlnum(syn.id_padre);
+        const m = normAlnum(syn.id_madre);
+
+        let target = c.length >= 8 ? cands.find((cand) => (cand.chip || '').replace(/\D/g, '') === c) : undefined;
+        if (!target && !isGenericOwner(o)) {
+          target = cands.find((cand) => normAlnum(cand.propietario_nombre) === o);
+        }
+        if (!target && (!isBlankParent(s) || !isBlankParent(m))) {
+          target = cands.find((cand) => {
+            const op = normAlnum(cand.id_padre);
+            const om = normAlnum(cand.id_madre);
+            const direct =
+              (!isBlankParent(s) && !isBlankParent(op) && (op === s || op.includes(s) || s.includes(op))) ||
+              (!isBlankParent(m) && !isBlankParent(om) && (om === m || om.includes(m) || m.includes(om)));
+            const swapped =
+              !isBlankParent(s) && !isBlankParent(m) && !isBlankParent(op) && !isBlankParent(om) &&
+              (op === m || op.includes(m) || m.includes(op)) &&
+              (om === s || om.includes(s) || s.includes(om));
+            return direct || swapped;
+          });
+        }
+        if (!target && cands.length === 1 && (syn.nombre || '').trim().split(/\s+/).length >= 2) {
+          target = cands[0];
+        }
+        if (!target) continue;
+
+        const patch: Record<string, any> = {};
+        const targetFotos = Array.isArray(target.fotos) && target.fotos.length > 0 ? target.fotos : [];
+        const synFotos = Array.isArray(syn.fotos) && syn.fotos.length > 0 ? syn.fotos : [];
+        if (targetFotos.length === 0 && synFotos.length > 0) patch.fotos = synFotos;
+        if ((!target.chip || target.chip.replace(/\D/g, '').length < 6) && c.length >= 8) patch.chip = syn.chip;
+        if ((!target.id_padre || target.id_padre === 'SIN REGISTRO' || target.id_padre === 'XXX') && !isBlankParent(s)) {
+          patch.id_padre = syn.id_padre;
+        }
+        if ((!target.id_madre || target.id_madre === 'SIN REGISTRO' || target.id_madre === 'XXX') && !isBlankParent(m)) {
+          patch.id_madre = syn.id_madre;
+        }
+        const tMeta = parseMeta(target.paquete_vendido);
+        const sMeta = parseMeta(syn.paquete_vendido);
+        const mergedMeta = {
+          ...tMeta,
+          genogram: tMeta.genogram || sMeta.genogram,
+          extraFields:
+            tMeta.extraFields || sMeta.extraFields
+              ? { ...(sMeta.extraFields || {}), ...(tMeta.extraFields || {}) }
+              : undefined,
+          isGenogramRef: undefined,
+          displayReg: undefined,
+        };
+        const mergedMetaStr = JSON.stringify(mergedMeta);
+        if (mergedMetaStr !== JSON.stringify(tMeta)) {
+          patch.paquete_vendido = mergedMetaStr;
+        }
+
+        if (Object.keys(patch).length > 0) {
+          await client.from('perros').update(patch).eq('numero_registro', target.numero_registro);
+        }
+        synRegsToDelete.push(syn.numero_registro);
+      }
+
+      if (synRegsToDelete.length > 0) {
+        for (let i = 0; i < synRegsToDelete.length; i += 100) {
+          const batch = synRegsToDelete.slice(i, i + 100);
+          const { data: delSyn } = await client
+            .from('perros')
+            .delete()
+            .in('numero_registro', batch)
+            .select('numero_registro');
+          deletedCount += Array.isArray(delSyn) ? delSyn.length : batch.length;
+        }
+      }
+
       res.json({
         success: true,
-        deletedCount: Array.isArray(deletedRows) ? deletedRows.length : 0,
+        deletedCount,
       });
     } catch (err: any) {
       console.error('[Server Registry] Excepción en cleanup-temp-folios:', err);
@@ -1137,7 +1387,7 @@ async function startServer() {
   app.post('/api/cms/save', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     try {
-      const client = ensureSupabaseAdmin(res);
+      const client = ensureSupabaseAdmin(res, { requireServiceRole: true });
       if (!client) return;
       const { config } = req.body;
       if (!config) {

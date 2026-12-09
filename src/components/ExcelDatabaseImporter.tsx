@@ -4,7 +4,8 @@ import { useRegistry } from '../context/RegistryContext';
 import { DogRecord } from '../data/registryData';
 import { getBreedImageByIdOrName, resolveOfficialBreed, hasRealSpecimenPhoto } from '../utils/breedImages';
 import { uploadTramiteAttachment, SUPABASE_BUCKETS } from '../lib/supabase';
-import { normalizePedigreeText } from '../utils/pedigreeResolver';
+import { normalizePedigreeText, normalizePedigreeAlnum, isPlaceholderAncestor } from '../utils/pedigreeResolver';
+import { ParentSelectorField } from './ParentSelectorField';
 import confetti from 'canvas-confetti';
 import { 
   FileSpreadsheet, 
@@ -438,10 +439,18 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
     const pointsCol = resolveOverride('points', matchHeader(['points', 'puntos', 'pts']));
     const titlesCol = resolveOverride('titles', matchHeader(['titulos', 'titles', 'campeonato']));
     const photoCol = resolveOverride('photo', matchHeader(['foto', 'fotos', 'imagen', 'image', 'imageurl', 'photo', 'photourl', 'urlfoto', 'fotourl']));
-    const gpPaternalSireCol = matchHeader(['abuelopaterno', 'abuelop', 'siresire', 'padrepadre']);
-    const gpPaternalDamCol = matchHeader(['abuelapaterna', 'abuelap', 'siredam', 'madrepadre']);
-    const gpMaternalSireCol = matchHeader(['abuelomaterno', 'abuelom', 'damsire', 'padremadre']);
-    const gpMaternalDamCol = matchHeader(['abuelamaterna', 'abuelam', 'damdam', 'madremadre']);
+    const gpPaternalSireCol = matchHeader(['abuelopaterno1', 'abuelopaterno', 'abuelop1', 'abuelop', 'siresire', 'padrepadre']);
+    const gpPaternalDamCol = matchHeader(['abuelapaterna1', 'abuelapaterna', 'abuelap1', 'abuelap', 'siredam', 'madrepadre']);
+    const gpMaternalSireCol = matchHeader(['abuelomaterno2', 'abuelomaterno1', 'abuelomaterno', 'abuelom2', 'abuelom', 'damsire', 'padremadre']);
+    const gpMaternalDamCol = matchHeader(['abuelamaterna2', 'abuelamaterna1', 'abuelamaterna', 'abuelam2', 'abuelam', 'damdam', 'madremadre']);
+    const ggpSSSireCol = matchHeader(['bisabuelop1', 'bisabuelopaterno1', 'bisabueloss'], ['color']);
+    const ggpSSDamCol = matchHeader(['bisabuelap1', 'bisabuelapaterna1', 'bisabuelosd'], ['color']);
+    const ggpSDSireCol = matchHeader(['bisabuelom1', 'bisabuelopm1', 'bisabuelods'], ['color']);
+    const ggpSDDamCol = matchHeader(['bisabuelam1', 'bisabuelamm1', 'bisabuelodd'], ['color']);
+    const ggpDSSireCol = matchHeader(['bisabuelop2', 'bisabuelomaterno1', 'bisabueloms'], ['color']);
+    const ggpDSDamCol = matchHeader(['bisabuelap2', 'bisabuelamaterna1', 'bisabuelomd'], ['color']);
+    const ggpDDSireCol = matchHeader(['bisabuelom2', 'bisabuelomaterno2'], ['color']);
+    const ggpDDDamCol = matchHeader(['bisabuelam2', 'bisabuelamaterna2'], ['color']);
 
     // If dog name came from 'EJEMPLAR'/'PERRO' and there is an unused 'NOMBRE' column, use it for Propietario
     if (!ownerCol && !overrides?.owner && nameCol && !normalizeKey(nameCol).startsWith('nombre')) {
@@ -466,6 +475,17 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
           sireCol, sireRegCol, damCol, damRegCol, ownerCol, breederCol, countryCol, pointsCol, titlesCol
         ].filter(Boolean) as string[]
       );
+
+    // If an ambiguous header ('no', 'num', 'numero', 'n', 'id') only contains sequential 1..9999 row indices, don't treat it as an INBR folio
+    if (regCol && !overrides?.reg) {
+      const regHeaderNorm = normalizeKey(regCol);
+      if (['no', 'nro', 'num', 'numero', 'n', 'id'].includes(regHeaderNorm)) {
+        const regVals = getColValues(regCol);
+        if (regVals.length > 0 && regVals.every((v) => /^\d{1,4}$/.test(v.trim()))) {
+          regCol = undefined;
+        }
+      }
+    }
 
     if (!regCol && overrides?.reg !== '__NONE__' && mode !== 'genograma') {
       const used = getUsedKeys();
@@ -603,7 +623,11 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       }
 
       const chipDigits = chip.replace(/\D/g, '');
-      const cleanRawReg = regRaw.replace(/\*/g, '').trim().toUpperCase();
+      const rawRegCandidate = regRaw.replace(/\*/g, '').trim().toUpperCase();
+      const isNonFolioPlaceholder = /^(SI|NO|UKC|ABKC|AKC|FCI|AEKC|XXX|N\/A|NONE|NULL|SIN\s*FOLIO.*|PENDIENTE.*|EN\s*TRAMITE.*|POR\s*REGISTRAR|NINGUNO|-+|—)$/i.test(
+        rawRegCandidate
+      );
+      const cleanRawReg = isNonFolioPlaceholder ? '' : rawRegCandidate;
       const effectiveCategory: TableCategory =
         mode === 'genograma'
           ? 'GENOGRAMA'
@@ -676,7 +700,15 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
       const gpSD = gpPaternalDamCol ? cellToCleanText(row[gpPaternalDamCol]) : '';
       const gpDS = gpMaternalSireCol ? cellToCleanText(row[gpMaternalSireCol]) : '';
       const gpDD = gpMaternalDamCol ? cellToCleanText(row[gpMaternalDamCol]) : '';
-      const hasAnyGp = Boolean(gpSS || gpSD || gpDS || gpDD);
+      const ggp1 = ggpSSSireCol ? cellToCleanText(row[ggpSSSireCol]) : '';
+      const ggp2 = ggpSSDamCol ? cellToCleanText(row[ggpSSDamCol]) : '';
+      const ggp3 = ggpSDSireCol ? cellToCleanText(row[ggpSDSireCol]) : '';
+      const ggp4 = ggpSDDamCol ? cellToCleanText(row[ggpSDDamCol]) : '';
+      const ggp5 = ggpDSSireCol ? cellToCleanText(row[ggpDSSireCol]) : '';
+      const ggp6 = ggpDSDamCol ? cellToCleanText(row[ggpDSDamCol]) : '';
+      const ggp7 = ggpDDSireCol ? cellToCleanText(row[ggpDDSireCol]) : '';
+      const ggp8 = ggpDDDamCol ? cellToCleanText(row[ggpDDDamCol]) : '';
+      const hasAnyGp = Boolean(gpSS || gpSD || gpDS || gpDD || ggp1 || ggp2 || ggp3 || ggp4 || ggp5 || ggp6 || ggp7 || ggp8);
 
       const extraFields: Record<string, string> = {};
       headerKeys.forEach((hk) => {
@@ -731,15 +763,15 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                 name: sire,
                 reg: sireReg !== '—' ? sireReg : '',
                 titles: [],
-                sire: { name: gpSS || 'SIN REGISTRO', reg: '', titles: [], sire: '', dam: '' },
-                dam: { name: gpSD || 'SIN REGISTRO', reg: '', titles: [], sire: '', dam: '' },
+                sire: { name: gpSS || 'SIN REGISTRO', reg: '', titles: [], sire: ggp1 || '', dam: ggp2 || '' },
+                dam: { name: gpSD || 'SIN REGISTRO', reg: '', titles: [], sire: ggp3 || '', dam: ggp4 || '' },
               },
               dam: {
                 name: dam,
                 reg: damReg !== '—' ? damReg : '',
                 titles: [],
-                sire: { name: gpDS || 'SIN REGISTRO', reg: '', titles: [], sire: '', dam: '' },
-                dam: { name: gpDD || 'SIN REGISTRO', reg: '', titles: [], sire: '', dam: '' },
+                sire: { name: gpDS || 'SIN REGISTRO', reg: '', titles: [], sire: ggp5 || '', dam: ggp6 || '' },
+                dam: { name: gpDD || 'SIN REGISTRO', reg: '', titles: [], sire: ggp7 || '', dam: ggp8 || '' },
               },
             }
           : undefined,
@@ -832,6 +864,56 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
 
     if (allDogs.length === 0) {
       throw new Error('No se encontraron columnas o filas válidas en el archivo Excel (ej. Registro, Nombre, Microchip, Raza).');
+    }
+
+    // Within the SAME Excel workbook: if a sheet without folios duplicates an official sheet in the same file, merge its genogram/extraFields onto the official row
+    const isSyntheticDog = (d: DogRecord) =>
+      Boolean(d.isGenogramRef) ||
+      !d.regNumber ||
+      /^(SIN-FOLIO-|INBR-EXCEL-|INBR-TMP-|GENOREF-|REG-)/.test(d.regNumber.trim().toUpperCase());
+    const workbookOfficials = allDogs.filter((d) => !isSyntheticDog(d));
+    if (workbookOfficials.length > 0) {
+      const wbByName = new Map<string, number[]>();
+      allDogs.forEach((d, idx) => {
+        if (isSyntheticDog(d)) return;
+        const n = normalizePedigreeAlnum(d.name);
+        if (!n || n.startsWith('EJEMPLAR') || n.startsWith('CACHORRO')) return;
+        if (!wbByName.has(n)) wbByName.set(n, []);
+        wbByName.get(n)!.push(idx);
+      });
+      const seenSynChip = new Set<string>();
+      allDogs = allDogs.filter((d) => {
+        if (!isSyntheticDog(d)) return true;
+        const n = normalizePedigreeAlnum(d.name);
+        if (!n || n.startsWith('EJEMPLAR') || n.startsWith('CACHORRO') || n.startsWith('ANCESTRO')) return true;
+        const c = (d.microchip || '').replace(/\D/g, '');
+        if (c.length >= 8) {
+          if (seenSynChip.has(`${n}__${c}`)) return false;
+          seenSynChip.add(`${n}__${c}`);
+        }
+        const cands = wbByName.get(n);
+        if (!cands || cands.length === 0) return true;
+        const s = !isPlaceholderAncestor(d.sire) ? normalizePedigreeAlnum(d.sire) : '';
+        const m = !isPlaceholderAncestor(d.dam) ? normalizePedigreeAlnum(d.dam) : '';
+        const matchIdx = cands.find((idx) => {
+          const off = allDogs[idx];
+          if (c.length >= 8 && (off.microchip || '').replace(/\D/g, '') === c) return true;
+          const op = !isPlaceholderAncestor(off.sire) ? normalizePedigreeAlnum(off.sire) : '';
+          const om = !isPlaceholderAncestor(off.dam) ? normalizePedigreeAlnum(off.dam) : '';
+          return Boolean((s && op && (op === s || op.includes(s))) || (m && om && (om === m || om.includes(m))));
+        }) ?? (cands.length === 1 && (d.name || '').trim().split(/\s+/).length >= 2 ? cands[0] : undefined);
+
+        if (matchIdx !== undefined) {
+          const off = allDogs[matchIdx];
+          allDogs[matchIdx] = {
+            ...off,
+            genogram: off.genogram || d.genogram,
+            extraFields: off.extraFields || d.extraFields ? { ...(d.extraFields || {}), ...(off.extraFields || {}) } : undefined,
+          };
+          return false;
+        }
+        return true;
+      });
     }
 
     const activeMode: ImportMode =
@@ -1302,11 +1384,21 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
 
               {singleMode === 'existing' ? (() => {
                 const qNorm = normalizePedigreeText(existingSearchQuery);
-                const matches = qNorm
+                const rankDog = (d: DogRecord) => {
+                  let r = 0;
+                  if (!d.isGenogramRef && d.regNumber && !/^(SIN-FOLIO-|INBR-TMP-|INBR-EXCEL-|GENOREF-)/i.test(d.regNumber)) r += 10;
+                  if (hasRealSpecimenPhoto(d.imageUrl)) r += 2;
+                  return r;
+                };
+                const matches = (qNorm
                   ? allPedigreeDogs.filter((d) =>
                       normalizePedigreeText(`${d.name} ${d.regNumber} ${d.microchip} ${d.owner}`).includes(qNorm)
-                    ).slice(0, 25)
-                  : allPedigreeDogs.slice(0, 12);
+                    )
+                  : allPedigreeDogs
+                )
+                  .slice()
+                  .sort((a, b) => rankDog(b) - rankDog(a))
+                  .slice(0, 25);
 
                 return (
                   <div className="space-y-4">
@@ -1528,6 +1620,23 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                     setErrorMessage('Ingresa el N° de Registro / Folio, o selecciona "Base Genograma (Sin Folio)".');
                     return;
                   }
+                  const draftNameAlnum = normalizePedigreeAlnum(singleDogDraft.name);
+                  const draftChipDigits = singleDogDraft.microchip.replace(/\D/g, '');
+                  const duplicateMatch = allPedigreeDogs.find((d) => {
+                    const existingReg = (d.regNumber || '').replace(/\*/g, '').trim().toUpperCase();
+                    if (cleanReg && existingReg && existingReg === cleanReg) return true;
+                    const existingChip = (d.microchip || '').replace(/\D/g, '');
+                    if (draftChipDigits.length >= 8 && existingChip === draftChipDigits && normalizePedigreeAlnum(d.name) === draftNameAlnum) {
+                      return true;
+                    }
+                    return false;
+                  });
+                  if (duplicateMatch) {
+                    setErrorMessage(
+                      `El ejemplar "${duplicateMatch.name}" (${duplicateMatch.regNumber || 'Genograma'}) ya existe en la base de datos. Usa la opción "Ya está registrado (Solo buscar y subir foto)" para actualizar su foto sin duplicarlo.`
+                    );
+                    return;
+                  }
                   setSingleDogSaving(true);
                   setErrorMessage(null);
                   setSingleDogSuccess(null);
@@ -1568,7 +1677,7 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                       status: 'ACTIVE_VALIDATED',
                     };
                     const res = await addDogsFromExcel([dogObj]);
-                    if (res.supabaseSaved > 0 || res.count > 0) {
+                    if (res.supabaseSaved > 0) {
                       setSingleDogSuccess(
                         `✓ Ejemplar "${dogObj.name}" (${dogObj.regNumber || 'Genograma'}) guardado con su foto en Supabase. Ya se muestra al verificar y en el genograma.`
                       );
@@ -1768,27 +1877,54 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                     className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
                   />
                 </div>
-                <div>
-                  <label className="text-[10px] text-neutral-400 block mb-1">Padre (Sire) y Folio:</label>
-                  <input
-                    type="text"
-                    value={singleDogDraft.sire}
-                    onChange={(e) => setSingleDogDraft({ ...singleDogDraft, sire: e.target.value })}
-                    placeholder="Nombre del Padre"
-                    className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10px] text-neutral-400 block mb-1">Madre (Dam) y Folio:</label>
-                  <input
-                    type="text"
-                    value={singleDogDraft.dam}
-                    onChange={(e) => setSingleDogDraft({ ...singleDogDraft, dam: e.target.value })}
-                    placeholder="Nombre de la Madre"
-                    className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
-                  />
-                </div>
+                <ParentSelectorField
+                  side="sire"
+                  label="Padre (Sire) — Autocompleta si ya está registrado"
+                  regLabel="Folio Padre"
+                  nameValue={singleDogDraft.sire}
+                  regValue={singleDogDraft.sireReg}
+                  dogsPool={allPedigreeDogs}
+                  onChange={({ name, reg }) =>
+                    setSingleDogDraft((prev) => ({ ...prev, sire: name, sireReg: reg }))
+                  }
+                  onQuickSinPadresBoth={() =>
+                    setSingleDogDraft((prev) => ({
+                      ...prev,
+                      sire: 'S/R',
+                      sireReg: '—',
+                      dam: 'S/R',
+                      damReg: '—',
+                    }))
+                  }
+                />
+                <ParentSelectorField
+                  side="dam"
+                  label="Madre (Dam) — Autocompleta si ya está registrada"
+                  regLabel="Folio Madre"
+                  nameValue={singleDogDraft.dam}
+                  regValue={singleDogDraft.damReg}
+                  dogsPool={allPedigreeDogs}
+                  onChange={({ name, reg }) =>
+                    setSingleDogDraft((prev) => ({ ...prev, dam: name, damReg: reg }))
+                  }
+                  onQuickSinPadresBoth={() =>
+                    setSingleDogDraft((prev) => ({
+                      ...prev,
+                      sire: 'S/R',
+                      sireReg: '—',
+                      dam: 'S/R',
+                      damReg: '—',
+                    }))
+                  }
+                />
               </div>
+
+              {errorMessage && (
+                <div className="p-3.5 rounded-xl bg-rose-950/90 border border-rose-500 text-rose-200 text-xs font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{errorMessage}</span>
+                </div>
+              )}
 
               <div className="flex justify-end pt-2">
                 <button
@@ -1807,43 +1943,55 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
 
           {/* Drag & Drop Upload Zone */}
           {importerTab === 'excel' && (
-          <div
-            onDrop={handleDrop}
-            onDragOver={handleDragOver}
-            onDragLeave={handleDragLeave}
-            onClick={() => fileInputRef.current?.click()}
-            className={`border-2 border-dashed rounded-3xl p-8 sm:p-10 text-center cursor-pointer transition-all ${
-              dragActive
-                ? 'border-[#C9A86A] bg-[#C9A86A]/15 scale-[1.01]'
-                : 'border-neutral-700 hover:border-[#C9A86A]/60 bg-[#0E0E0E]'
-            }`}
-          >
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleFileChange}
-              accept=".xlsx, .xls, .csv"
-              className="hidden"
-            />
-
-            <div className="w-16 h-16 rounded-2xl bg-[#1C1810] border border-[#C9A86A]/60 flex items-center justify-center text-[#C9A86A] mx-auto mb-4 shadow-lg">
-              <UploadCloud className="w-8 h-8" />
+          <div className="space-y-4">
+            <div className="p-4 rounded-2xl bg-[#0B1210] border border-emerald-700/50 text-xs text-neutral-300 space-y-1.5">
+              <div className="font-bold text-emerald-300 flex items-center gap-2">
+                <Dna className="w-4 h-4 text-emerald-400" />
+                <span>¿Subes 2 Excel separados (Frente con Folios + Genograma de Atrás sin Folios)?</span>
+              </div>
+              <p className="text-[11px] text-neutral-300 leading-relaxed">
+                No necesitas juntar tus archivos ni borrar todo: <strong className="text-white">1)</strong> Sube tu Excel del <strong className="text-[#FFE885]">Frente (Registros Oficiales)</strong> con sus folios, dueños y padres. <strong className="text-white">2)</strong> Sube tu Excel del <strong className="text-emerald-300">Genograma / Homologación (Sin Folios)</strong> — el sistema empata cada ejemplar automáticamente y pega sus abuelos, bisabuelos y colores en la parte trasera <strong className="text-white">sin duplicarlos ni inventar números</strong>.
+              </p>
             </div>
 
-            <h4 className="text-lg font-bold text-white font-serif-luxury mb-1">
-              Arrastra y suelta tu archivo Excel (.xlsx, .xls o .csv) aquí
-            </h4>
-            <p className="text-xs text-neutral-400 max-w-md mx-auto mb-4 leading-relaxed">
-              O haz clic para explorar tus carpetas. Soporta tanto registros oficiales con folio como tablas de Genograma sin números INBR.
-            </p>
-
-            <button
-              type="button"
-              className="px-5 py-2.5 rounded-xl text-xs font-bold text-black bg-gold-gradient hover:brightness-110 shadow-md inline-flex items-center gap-2"
+            <div
+              onDrop={handleDrop}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onClick={() => fileInputRef.current?.click()}
+              className={`border-2 border-dashed rounded-3xl p-8 sm:p-10 text-center cursor-pointer transition-all ${
+                dragActive
+                  ? 'border-[#C9A86A] bg-[#C9A86A]/15 scale-[1.01]'
+                  : 'border-neutral-700 hover:border-[#C9A86A]/60 bg-[#0E0E0E]'
+              }`}
             >
-              <FileSpreadsheet className="w-4 h-4" />
-              <span>Seleccionar Archivo Excel</span>
-            </button>
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                accept=".xlsx, .xls, .csv"
+                className="hidden"
+              />
+
+              <div className="w-16 h-16 rounded-2xl bg-[#1C1810] border border-[#C9A86A]/60 flex items-center justify-center text-[#C9A86A] mx-auto mb-4 shadow-lg">
+                <UploadCloud className="w-8 h-8" />
+              </div>
+
+              <h4 className="text-lg font-bold text-white font-serif-luxury mb-1">
+                Arrastra y suelta tu archivo Excel (.xlsx, .xls o .csv) aquí
+              </h4>
+              <p className="text-xs text-neutral-400 max-w-md mx-auto mb-4 leading-relaxed">
+                O haz clic para explorar tus carpetas. Soporta tanto registros oficiales con folio como tablas de Genograma sin números INBR.
+              </p>
+
+              <button
+                type="button"
+                className="px-5 py-2.5 rounded-xl text-xs font-bold text-black bg-gold-gradient hover:brightness-110 shadow-md inline-flex items-center gap-2"
+              >
+                <FileSpreadsheet className="w-4 h-4" />
+                <span>Seleccionar Archivo Excel</span>
+              </button>
+            </div>
           </div>
           )}
 
@@ -2159,6 +2307,13 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+
+              {errorMessage && (
+                <div className="p-3.5 rounded-xl bg-rose-950/90 border border-rose-500 text-rose-200 text-xs font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{errorMessage}</span>
                 </div>
               )}
 

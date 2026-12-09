@@ -18,7 +18,7 @@ import {
   TramiteProcedureType,
   supabase 
 } from '../lib/supabase';
-import { buildEightGenPedigree, normalizePedigreeText } from '../utils/pedigreeResolver';
+import { buildEightGenPedigree, normalizePedigreeText, normalizePedigreeAlnum } from '../utils/pedigreeResolver';
 import { 
   useDynamicContent, 
   DynamicContentConfig,
@@ -68,6 +68,7 @@ import {
   LitterPermanenteBatchModal,
   LitterContextForPermanente,
 } from './LitterPermanenteBatchModal';
+import { ParentSelectorField } from './ParentSelectorField';
 import { 
   getActivityLogs, 
   addActivityLog, 
@@ -220,7 +221,9 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     color: string;
     owner: string;
     sire: string;
+    sireReg: string;
     dam: string;
+    damReg: string;
     dna: string;
     level: 'ORO' | 'PLATA' | 'BRONCE' | '';
     imageUrl: string;
@@ -233,7 +236,9 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     color: '',
     owner: '',
     sire: '',
+    sireReg: '',
     dam: '',
+    damReg: '',
     dna: '',
     level: '',
     imageUrl: '',
@@ -2537,11 +2542,20 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     </div>
                   </div>
 
-                  {dogActionMessage && (
-                    <div className="p-3 rounded-xl bg-emerald-950/80 border border-emerald-500 text-emerald-200 text-xs font-bold">
-                      {dogActionMessage}
-                    </div>
-                  )}
+                  {dogActionMessage && (() => {
+                    const isErr = /^(no se pudo|error|para registros|el ejemplar .* ya está registrado|falta configurar)/i.test(dogActionMessage.trim());
+                    return (
+                      <div
+                        className={`p-3 rounded-xl border text-xs font-bold ${
+                          isErr
+                            ? 'bg-rose-950/90 border-rose-500 text-rose-200'
+                            : 'bg-emerald-950/80 border-emerald-500 text-emerald-200'
+                        }`}
+                      >
+                        {dogActionMessage}
+                      </div>
+                    );
+                  })()}
 
                   <div className="rounded-xl border border-neutral-800 overflow-x-auto max-h-80">
                     <table className="w-full text-left text-xs">
@@ -2724,28 +2738,47 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   </div>
                 </div>
 
-                {dogActionMessage && (
-                  <div className="p-3.5 rounded-xl bg-emerald-950/80 border border-emerald-500 text-emerald-200 text-xs font-bold flex items-center justify-between gap-2">
-                    <span>{dogActionMessage}</span>
-                    <button
-                      type="button"
-                      onClick={() => setDogActionMessage(null)}
-                      className="text-emerald-300 hover:text-white cursor-pointer"
+                {dogActionMessage && (() => {
+                  const isErr = /^(no se pudo|error|para registros|el ejemplar .* ya está registrado|falta configurar)/i.test(dogActionMessage.trim());
+                  return (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+                        isErr
+                          ? 'bg-rose-950/90 border-rose-500 text-rose-200'
+                          : 'bg-emerald-950/80 border-emerald-500 text-emerald-200'
+                      }`}
                     >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                )}
+                      <span>{dogActionMessage}</span>
+                      <button
+                        type="button"
+                        onClick={() => setDogActionMessage(null)}
+                        className={isErr ? 'text-rose-300 hover:text-white cursor-pointer' : 'text-emerald-300 hover:text-white cursor-pointer'}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 {/* PANEL: SUBIR FOTO A EJEMPLAR EXISTENTE (SOLO MASTER) O REGISTRAR EJEMPLAR NUEVO CON FOTO */}
                 {isAuthenticated && isNewDogFormOpen && (() => {
                   const effectiveDogMode: 'existing' | 'new' = isMasterUser ? newDogMode : 'new';
                   const qNormExisting = normalizePedigreeText(existingPhotoQuery);
-                  const existingMatches = qNormExisting
+                  const rankExistingDog = (d: DogRecord) => {
+                    let r = 0;
+                    if (!d.isGenogramRef && d.regNumber && !/^(SIN-FOLIO-|INBR-TMP-|INBR-EXCEL-|GENOREF-)/i.test(d.regNumber)) r += 10;
+                    if (hasRealSpecimenPhoto(d.imageUrl)) r += 2;
+                    return r;
+                  };
+                  const existingMatches = (qNormExisting
                     ? allPedigreeDogs.filter((d) =>
                         normalizePedigreeText(`${d.name} ${d.regNumber} ${d.microchip} ${d.owner}`).includes(qNormExisting)
-                      ).slice(0, 25)
-                    : allPedigreeDogs.slice(0, 12);
+                      )
+                    : allPedigreeDogs
+                  )
+                    .slice()
+                    .sort((a, b) => rankExistingDog(b) - rankExistingDog(a))
+                    .slice(0, 25);
 
                   return (
                   <div className="p-5 sm:p-6 rounded-2xl bg-[#12100B] border-2 border-emerald-500/70 shadow-xl space-y-4 animate-fadeIn">
@@ -3003,6 +3036,28 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                         setDogActionMessage('Para registros oficiales ingresa el N° de Registro / Folio, o elige "Base Genograma" si no lleva número.');
                         return;
                       }
+                      const draftNameAlnum = normalizePedigreeAlnum(newDogDraft.name);
+                      const draftChipDigits = newDogDraft.microchip.replace(/\D/g, '');
+                      const draftOwnerAlnum = normalizePedigreeAlnum(newDogDraft.owner);
+                      const duplicateDog = allPedigreeDogs.find((d) => {
+                        const existingReg = (d.regNumber || '').replace(/\*/g, '').trim().toUpperCase();
+                        if (cleanReg && existingReg && existingReg === cleanReg) return true;
+                        const existingName = normalizePedigreeAlnum(d.name);
+                        if (!draftNameAlnum || existingName !== draftNameAlnum) return false;
+                        const existingChip = (d.microchip || '').replace(/\D/g, '');
+                        if (draftChipDigits.length >= 8 && existingChip === draftChipDigits) return true;
+                        const existingOwner = normalizePedigreeAlnum(d.owner);
+                        if (draftOwnerAlnum && draftOwnerAlnum !== 'CRIADEROOFICIALINBR' && existingOwner === draftOwnerAlnum) {
+                          return true;
+                        }
+                        return false;
+                      });
+                      if (duplicateDog) {
+                        setDogActionMessage(
+                          `El ejemplar "${duplicateDog.name}" (${duplicateDog.regNumber || 'Genograma'}) ya está registrado. Usa "Ya está registrado (Solo buscar y subir foto)" para actualizar su foto sin duplicarlo.`
+                        );
+                        return;
+                      }
                       setIsSavingNewDog(true);
                       try {
                         const finalImg = newDogDraft.imageUrl.trim() || getBreedImageByIdOrName(newDogDraft.breed, cleanReg || newDogDraft.name);
@@ -3039,9 +3094,14 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                           imageUrl: finalImg,
                           status: 'ACTIVE_VALIDATED',
                         };
+                        setDogActionMessage(null);
                         const res = await addDogsFromExcel([dogObj]);
-                        if (res.supabaseSaved > 0 || res.count > 0) {
-                          setDogActionMessage(`Ejemplar "${dogObj.name}" (${dogObj.regNumber || 'Genograma'}) guardado con su fotografía en Supabase.`);
+                        if (res.supabaseSaved > 0) {
+                          setDogActionMessage(`✓ Ejemplar "${dogObj.name}" (${dogObj.regNumber || 'Genograma'}) guardado en Supabase.`);
+                          setBreedFilter('ALL');
+                          setTableCategoryFilter('ALL');
+                          setCountryFilter('ALL');
+                          setSourceTableFilter('ALL');
                           setSearchQuery(dogObj.regNumber || dogObj.name);
                           setIsNewDogFormOpen(false);
                           setNewDogDraft((prev) => ({
@@ -3059,7 +3119,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                           }));
                           setTimeout(() => setDogActionMessage(null), 5000);
                         } else {
-                          setDogActionMessage(`No se pudo guardar: ${res.errorMessage || 'Verifica conexión con Supabase.'}`);
+                          setDogActionMessage(`No se pudo guardar en Supabase: ${res.errorMessage || 'Verifica conexión con el servidor.'}`);
                         }
                       } finally {
                         setIsSavingNewDog(false);
@@ -3277,43 +3337,59 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                           />
                         </div>
                       </div>
-                      <div>
-                        <label className="text-[10px] text-neutral-400 block mb-1">Padre (Nombre):</label>
-                        <input
-                          type="text"
-                          value={newDogDraft.sire}
-                          onChange={(e) => setNewDogDraft({ ...newDogDraft, sire: e.target.value })}
-                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] text-neutral-400 block mb-1">Folio Padre:</label>
-                        <input
-                          type="text"
-                          value={newDogDraft.sireReg}
-                          onChange={(e) => setNewDogDraft({ ...newDogDraft, sireReg: e.target.value.toUpperCase() })}
-                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white font-mono uppercase"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] text-neutral-400 block mb-1">Madre (Nombre):</label>
-                        <input
-                          type="text"
-                          value={newDogDraft.dam}
-                          onChange={(e) => setNewDogDraft({ ...newDogDraft, dam: e.target.value })}
-                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[10px] text-neutral-400 block mb-1">Folio Madre:</label>
-                        <input
-                          type="text"
-                          value={newDogDraft.damReg}
-                          onChange={(e) => setNewDogDraft({ ...newDogDraft, damReg: e.target.value.toUpperCase() })}
-                          className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white font-mono uppercase"
-                        />
-                      </div>
+                      <ParentSelectorField
+                        side="sire"
+                        label="Padre (Sire) — Autocompleta si ya está registrado"
+                        regLabel="Folio Padre"
+                        nameValue={newDogDraft.sire}
+                        regValue={newDogDraft.sireReg}
+                        dogsPool={allPedigreeDogs}
+                        onChange={({ name, reg }) =>
+                          setNewDogDraft((prev) => ({ ...prev, sire: name, sireReg: reg }))
+                        }
+                        onQuickSinPadresBoth={() =>
+                          setNewDogDraft((prev) => ({
+                            ...prev,
+                            sire: 'S/R',
+                            sireReg: '—',
+                            dam: 'S/R',
+                            damReg: '—',
+                          }))
+                        }
+                      />
+                      <ParentSelectorField
+                        side="dam"
+                        label="Madre (Dam) — Autocompleta si ya está registrada"
+                        regLabel="Folio Madre"
+                        nameValue={newDogDraft.dam}
+                        regValue={newDogDraft.damReg}
+                        dogsPool={allPedigreeDogs}
+                        onChange={({ name, reg }) =>
+                          setNewDogDraft((prev) => ({ ...prev, dam: name, damReg: reg }))
+                        }
+                        onQuickSinPadresBoth={() =>
+                          setNewDogDraft((prev) => ({
+                            ...prev,
+                            sire: 'S/R',
+                            sireReg: '—',
+                            dam: 'S/R',
+                            damReg: '—',
+                          }))
+                        }
+                      />
                     </div>
+
+                    {dogActionMessage && (
+                      <div
+                        className={`p-3 rounded-xl border text-xs font-bold ${
+                          /^(no se pudo|error|para registros|el ejemplar .* ya está registrado|falta configurar)/i.test(dogActionMessage.trim())
+                            ? 'bg-rose-950/90 border-rose-500 text-rose-200'
+                            : 'bg-emerald-950/80 border-emerald-500 text-emerald-200'
+                        }`}
+                      >
+                        {dogActionMessage}
+                      </div>
+                    )}
 
                     <div className="flex justify-end gap-2 pt-2">
                       <button
@@ -3657,7 +3733,9 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                           color: activeSearchDog.color || '',
                                           owner: activeSearchDog.owner || '',
                                           sire: activeSearchDog.sire || '',
+                                          sireReg: activeSearchDog.sireReg || '',
                                           dam: activeSearchDog.dam || '',
+                                          damReg: activeSearchDog.damReg || '',
                                           dna: activeSearchDog.dna || 'XXX',
                                           level: activeSearchDog.level || resolveDogLevel(activeSearchDog),
                                           imageUrl: activeSearchDog.imageUrl || '',
@@ -3692,11 +3770,20 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                               )}
                             </div>
 
-                            {dogActionMessage && (
-                              <div className="p-3 rounded-xl bg-emerald-950/80 border border-emerald-500 text-emerald-200 text-xs font-bold">
-                                {dogActionMessage}
-                              </div>
-                            )}
+                            {dogActionMessage && (() => {
+                              const isErr = /^(no se pudo|error|para registros|el ejemplar .* ya está registrado|falta configurar)/i.test(dogActionMessage.trim());
+                              return (
+                                <div
+                                  className={`p-3 rounded-xl border text-xs font-bold ${
+                                    isErr
+                                      ? 'bg-rose-950/90 border-rose-500 text-rose-200'
+                                      : 'bg-emerald-950/80 border-emerald-500 text-emerald-200'
+                                  }`}
+                                >
+                                  {dogActionMessage}
+                                </div>
+                              );
+                            })()}
 
                             {isMasterUser && editingDogReg === (activeSearchDog.storageKey || activeSearchDog.regNumber) && (
                               <div className="p-4 rounded-2xl bg-[#15120A] border-2 border-[#D4AF37] space-y-3 text-left">
@@ -3750,24 +3837,46 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                       className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
                                     />
                                   </div>
-                                  <div>
-                                    <label className="text-[10px] text-neutral-400 block mb-1">Padre (Sire):</label>
-                                    <input
-                                      type="text"
-                                      value={editDogDraft.sire}
-                                      onChange={(e) => setEditDogDraft({ ...editDogDraft, sire: e.target.value })}
-                                      className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="text-[10px] text-neutral-400 block mb-1">Madre (Dam):</label>
-                                    <input
-                                      type="text"
-                                      value={editDogDraft.dam}
-                                      onChange={(e) => setEditDogDraft({ ...editDogDraft, dam: e.target.value })}
-                                      className="w-full px-3 py-2 rounded-lg bg-black border border-neutral-700 text-white"
-                                    />
-                                  </div>
+                                  <ParentSelectorField
+                                    side="sire"
+                                    label="Padre (Sire) — Autocompleta si ya está registrado"
+                                    regLabel="Folio Padre"
+                                    nameValue={editDogDraft.sire}
+                                    regValue={editDogDraft.sireReg}
+                                    dogsPool={allPedigreeDogs}
+                                    onChange={({ name, reg }) =>
+                                      setEditDogDraft((prev) => ({ ...prev, sire: name, sireReg: reg }))
+                                    }
+                                    onQuickSinPadresBoth={() =>
+                                      setEditDogDraft((prev) => ({
+                                        ...prev,
+                                        sire: 'S/R',
+                                        sireReg: '—',
+                                        dam: 'S/R',
+                                        damReg: '—',
+                                      }))
+                                    }
+                                  />
+                                  <ParentSelectorField
+                                    side="dam"
+                                    label="Madre (Dam) — Autocompleta si ya está registrada"
+                                    regLabel="Folio Madre"
+                                    nameValue={editDogDraft.dam}
+                                    regValue={editDogDraft.damReg}
+                                    dogsPool={allPedigreeDogs}
+                                    onChange={({ name, reg }) =>
+                                      setEditDogDraft((prev) => ({ ...prev, dam: name, damReg: reg }))
+                                    }
+                                    onQuickSinPadresBoth={() =>
+                                      setEditDogDraft((prev) => ({
+                                        ...prev,
+                                        sire: 'S/R',
+                                        sireReg: '—',
+                                        dam: 'S/R',
+                                        damReg: '—',
+                                      }))
+                                    }
+                                  />
                                   <div>
                                     <label className="text-[10px] text-neutral-400 block mb-1">Color:</label>
                                     <input
@@ -3881,7 +3990,9 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                         color: editDogDraft.color,
                                         owner: editDogDraft.owner,
                                         sire: editDogDraft.sire,
+                                        sireReg: editDogDraft.sireReg,
                                         dam: editDogDraft.dam,
+                                        damReg: editDogDraft.damReg,
                                         dna: editDogDraft.dna || 'XXX',
                                         level: editDogDraft.level || undefined,
                                         imageUrl: editDogDraft.imageUrl.trim() || undefined,

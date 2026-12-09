@@ -185,9 +185,128 @@ function mergeDogRecords(a: DogRecord, b: DogRecord): DogRecord {
       : hasRealSpecimenPhoto(secondary.imageUrl)
       ? secondary.imageUrl
       : primary.imageUrl || secondary.imageUrl,
-    extraFields: primary.extraFields || secondary.extraFields,
+    extraFields:
+      primary.extraFields || secondary.extraFields
+        ? { ...(secondary.extraFields || {}), ...(primary.extraFields || {}) }
+        : undefined,
     genogram: primary.genogram || secondary.genogram,
   };
+}
+
+function isSyntheticOrPlaceholderFolio(d: Partial<DogRecord>): boolean {
+  if (d.isGenogramRef) return true;
+  const reg = (d.storageKey || d.regNumber || '').replace(/\*/g, '').trim().toUpperCase();
+  if (!reg) return true;
+  if (/^(SIN-FOLIO-|INBR-EXCEL-|INBR-TMP-|GENOREF-|REG-)/.test(reg)) return true;
+  if (/^(SI|NO|UKC|ABKC|AKC|FCI|AEKC|XXX|N\/A|PENDIENTE.*|EN\s*TRAMITE.*|SIN\s*FOLIO.*|POR\s*REGISTRAR|NINGUNO)$/.test(reg)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Merges duplicate synthetic records (SIN-FOLIO-*, GENOREF-*, INBR-EXCEL-*, INBR-TMP-*, placeholder folios)
+ * into their matching official registered record whenever name + chip, name + owner, or name + parents match.
+ */
+function deduplicateDogList(list: DogRecord[]): DogRecord[] {
+  const byRegKey = new Map<string, DogRecord>();
+  for (const raw of list) {
+    if (!raw) continue;
+    const key = getDogStorageMapKey(raw);
+    if (!key) continue;
+    const existing = byRegKey.get(key);
+    byRegKey.set(key, existing ? mergeDogRecords(existing, raw) : raw);
+  }
+
+  const dedupedByReg = Array.from(byRegKey.values());
+  const officials: DogRecord[] = [];
+  const synthetics: DogRecord[] = [];
+
+  for (const d of dedupedByReg) {
+    if (isSyntheticOrPlaceholderFolio(d)) {
+      synthetics.push(d);
+    } else {
+      officials.push(d);
+    }
+  }
+
+  const byNameOfficials = new Map<string, number[]>();
+
+  const getChipDigits = (chip?: string) => (hasRealMicrochip(chip) ? (chip || '').replace(/\D/g, '') : '');
+  const isGenericName = (nameAlnum: string) =>
+    !nameAlnum || nameAlnum.startsWith('EJEMPLAR') || nameAlnum.startsWith('CACHORRO') || nameAlnum.startsWith('ANCESTRO');
+  const isGenericOwner = (ownerAlnum: string) =>
+    !ownerAlnum || ownerAlnum === 'CRIADEROOFICIALINBR' || ownerAlnum === 'XXX' || ownerAlnum === 'CRIADEROAFILIADOINBR';
+
+  officials.forEach((d, idx) => {
+    const n = normalizePedigreeAlnum(d.name);
+    if (isGenericName(n)) return;
+    if (!byNameOfficials.has(n)) byNameOfficials.set(n, []);
+    byNameOfficials.get(n)!.push(idx);
+  });
+
+  const keptSynthetics: DogRecord[] = [];
+  const synChipSeen = new Map<string, number>();
+
+  for (const syn of synthetics) {
+    const n = normalizePedigreeAlnum(syn.name);
+    const chip = getChipDigits(syn.microchip);
+    const o = normalizePedigreeAlnum(syn.owner);
+    const s = !isPlaceholderAncestor(syn.sire) ? normalizePedigreeAlnum(syn.sire) : '';
+    const m = !isPlaceholderAncestor(syn.dam) ? normalizePedigreeAlnum(syn.dam) : '';
+
+    let matchedOfficialIdx: number | undefined;
+    const cands = !isGenericName(n) ? byNameOfficials.get(n) : undefined;
+    if (cands && cands.length > 0) {
+      if (chip.length >= 8) {
+        matchedOfficialIdx = cands.find((idx) => getChipDigits(officials[idx].microchip) === chip);
+      }
+      if (matchedOfficialIdx === undefined && !isGenericOwner(o)) {
+        matchedOfficialIdx = cands.find((idx) => normalizePedigreeAlnum(officials[idx].owner) === o);
+      }
+      if (matchedOfficialIdx === undefined && (s || m)) {
+        matchedOfficialIdx = cands.find((idx) => {
+          const op = !isPlaceholderAncestor(officials[idx].sire) ? normalizePedigreeAlnum(officials[idx].sire) : '';
+          const om = !isPlaceholderAncestor(officials[idx].dam) ? normalizePedigreeAlnum(officials[idx].dam) : '';
+          const direct =
+            (s && op && (op === s || op.includes(s) || s.includes(op))) ||
+            (m && om && (om === m || om.includes(m) || m.includes(om)));
+          const swapped =
+            s && m && op && om &&
+            (op === m || op.includes(m) || m.includes(op)) &&
+            (om === s || om.includes(s) || s.includes(om));
+          return Boolean(direct || swapped);
+        });
+      }
+      if (
+        matchedOfficialIdx === undefined &&
+        cands.length === 1 &&
+        (syn.name || '').trim().split(/\s+/).length >= 2
+      ) {
+        matchedOfficialIdx = cands[0];
+      }
+    }
+
+    if (matchedOfficialIdx !== undefined) {
+      officials[matchedOfficialIdx] = mergeDogRecords(officials[matchedOfficialIdx], syn);
+      continue;
+    }
+
+    // Also deduplicate two synthetic entries that share the exact same name + real chip
+    if (!isGenericName(n) && chip.length >= 8) {
+      const sk = `${n}__${chip}`;
+      const prevIdx = synChipSeen.get(sk);
+      if (prevIdx !== undefined) {
+        keptSynthetics[prevIdx] = mergeDogRecords(keptSynthetics[prevIdx], syn);
+        continue;
+      }
+      synChipSeen.set(sk, keptSynthetics.length);
+    }
+
+    keptSynthetics.push(syn);
+  }
+
+  return [...officials, ...keptSynthetics];
 }
 
 // Helper to convert a Supabase 'perros' row into the application's DogRecord format
@@ -354,15 +473,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [supabaseTotalCount, setSupabaseTotalCount] = useState<number>(0);
 
   const [allRecords, setAllRecords] = useState<DogRecord[]>(() => {
-    const map = new Map<string, DogRecord>();
-    const upsertIntoMap = (d: DogRecord) => {
-      if (!d) return;
-      const key = getDogStorageMapKey(d);
-      if (!key) return;
-      const existing = map.get(key);
-      map.set(key, existing ? mergeDogRecords(existing, d) : d);
-    };
-
+    const parsedList: DogRecord[] = [];
     if (typeof window !== 'undefined') {
       try {
         LEGACY_STORAGE_DOGS_KEYS.forEach((legacyKey) => {
@@ -372,30 +483,19 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (saved) {
           const parsed = JSON.parse(saved);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            parsed.forEach(upsertIntoMap);
+            parsedList.push(...parsed);
           }
         }
       } catch (e) {
         console.warn('Error reading dogs from localStorage', e);
       }
     }
-    return Array.from(map.values());
+    return deduplicateDogList(parsedList);
   });
 
   const mergedRecordsWithPresets = useMemo(() => {
-    const map = new Map<string, DogRecord>();
     // Seed SASHA (B10343) + Peru Genogram baseline if missing, then overlay all real Supabase records
-    SASHA_GENOGRAM_RECORDS.forEach((p) => {
-      const k = getDogStorageMapKey(p);
-      if (k) map.set(k, p);
-    });
-    allRecords.forEach((d) => {
-      const k = getDogStorageMapKey(d);
-      if (!k) return;
-      const existing = map.get(k);
-      map.set(k, existing ? mergeDogRecords(existing, d) : d);
-    });
-    return Array.from(map.values());
+    return deduplicateDogList([...SASHA_GENOGRAM_RECORDS, ...allRecords]);
   }, [allRecords]);
 
   const dogs = useMemo(() => mergedRecordsWithPresets.filter((d) => !d.isGenogramRef), [mergedRecordsWithPresets]);
@@ -459,17 +559,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
       if (!hadFetchError) {
         const mappedRecords = allFetchedDogs.map(mapSupabaseToDogRecord);
-        const map = new Map<string, DogRecord>();
-        const upsertIntoMap = (d: DogRecord) => {
-          if (!d) return;
-          const key = getDogStorageMapKey(d);
-          if (!key) return;
-          const existing = map.get(key);
-          map.set(key, existing ? mergeDogRecords(existing, d) : d);
-        };
-
-        mappedRecords.forEach(upsertIntoMap);
-        const merged = Array.from(map.values());
+        const merged = deduplicateDogList(mappedRecords);
         const officialCount = merged.filter((d) => !d.isGenogramRef).length;
 
         setAllRecords(merged);
@@ -480,7 +570,11 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             } else {
               localStorage.removeItem(LOCAL_STORAGE_DOGS_KEY);
             }
-          } catch {}
+          } catch {
+            try {
+              localStorage.removeItem(LOCAL_STORAGE_DOGS_KEY);
+            } catch {}
+          }
         }
         setSupabaseConnected(true);
         setSupabaseTotalCount(officialCount);
@@ -515,18 +609,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
           if (payload.new) {
             const mapped = mapSupabaseToDogRecord(payload.new as SupabasePerro);
-            setAllRecords((prevDogs) => {
-              const map = new Map<string, DogRecord>();
-              const upsertIntoMap = (d: DogRecord) => {
-                const key = getDogStorageMapKey(d);
-                if (!key) return;
-                const existing = map.get(key);
-                map.set(key, existing ? mergeDogRecords(existing, d) : d);
-              };
-              prevDogs.forEach(upsertIntoMap);
-              upsertIntoMap(mapped);
-              return Array.from(map.values());
-            });
+            setAllRecords((prevDogs) => deduplicateDogList([...prevDogs, mapped]));
           }
         }
       )
@@ -546,7 +629,11 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         } else {
           localStorage.removeItem(LOCAL_STORAGE_DOGS_KEY);
         }
-      } catch (e) {}
+      } catch {
+        try {
+          localStorage.removeItem(LOCAL_STORAGE_DOGS_KEY);
+        } catch {}
+      }
     }
   }, [allRecords]);
 
@@ -559,7 +646,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, [breeders]);
 
   const addDogsFromExcel = async (newDogs: DogRecord[]) => {
-    const incomingCleaned = newDogs
+    const incomingCleanedRaw = newDogs
       .filter((d) => d && (d.regNumber || d.isGenogramRef))
       .map((d) => {
         if (d.isGenogramRef) {
@@ -568,56 +655,210 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
         return d;
       });
-    const addedCount = incomingCleaned.length;
 
-    setAllRecords((prevDogs) => {
-      const map = new Map<string, DogRecord>();
-      prevDogs.forEach((d) => {
-        const key = getDogStorageMapKey(d);
-        if (key) map.set(key, d);
-      });
-      incomingCleaned.forEach((d) => {
-        const key = getDogStorageMapKey(d);
-        if (!key) return;
-        const existing = map.get(key);
-        map.set(key, existing ? mergeDogRecords(existing, d) : d);
-      });
-      return Array.from(map.values());
+    // Separate existing official vs synthetic records so Front (official) and Back (genograma) Excel sheets enrich each other cleanly
+    const existingOfficials = mergedRecordsWithPresets.filter((d) => !isSyntheticOrPlaceholderFolio(d));
+    const existingSynthetics = mergedRecordsWithPresets.filter((d) => isSyntheticOrPlaceholderFolio(d));
+    const existingOfficialByReg = new Map<string, DogRecord>();
+    existingOfficials.forEach((d) => {
+      const k = getDogStorageMapKey(d);
+      if (k) existingOfficialByReg.set(k, d);
     });
 
-    // Clean up temporary INBR-EXCEL-* ghost records when a real folio with matching microchip is uploaded
+    const isGenericName = (n: string) =>
+      !n || n.startsWith('EJEMPLAR') || n.startsWith('CACHORRO') || n.startsWith('ANCESTRO');
+    const isGenericOwner = (o: string) =>
+      !o || o === 'CRIADEROOFICIALINBR' || o === 'XXX' || o === 'CRIADEROAFILIADOINBR';
+
+    const matchByIdentity = (item: DogRecord, candidates: DogRecord[], sameNameCount: number): DogRecord | undefined => {
+      if (!candidates || candidates.length === 0) return undefined;
+      const chip = hasRealMicrochip(item.microchip) ? (item.microchip || '').replace(/\D/g, '') : '';
+      if (chip.length >= 8) {
+        const byChip = candidates.find((o) => (o.microchip || '').replace(/\D/g, '') === chip);
+        if (byChip) return byChip;
+      }
+      const ownerAlnum = normalizePedigreeAlnum(item.owner);
+      if (!isGenericOwner(ownerAlnum)) {
+        const byOwner = candidates.find((o) => normalizePedigreeAlnum(o.owner) === ownerAlnum);
+        if (byOwner) return byOwner;
+      }
+      const s = !isPlaceholderAncestor(item.sire) ? normalizePedigreeAlnum(item.sire) : '';
+      const m = !isPlaceholderAncestor(item.dam) ? normalizePedigreeAlnum(item.dam) : '';
+      if (s || m) {
+        const byParent = candidates.find((o) => {
+          const op = !isPlaceholderAncestor(o.sire) ? normalizePedigreeAlnum(o.sire) : '';
+          const om = !isPlaceholderAncestor(o.dam) ? normalizePedigreeAlnum(o.dam) : '';
+          const direct =
+            (s && op && (op === s || op.includes(s) || s.includes(op))) ||
+            (m && om && (om === m || om.includes(m) || m.includes(om)));
+          const swapped =
+            s && m && op && om &&
+            (op === m || op.includes(m) || m.includes(op)) &&
+            (om === s || om.includes(s) || s.includes(om));
+          return Boolean(direct || swapped);
+        });
+        if (byParent) return byParent;
+      }
+      if (sameNameCount === 1 && (item.name || '').trim().split(/\s+/).length >= 2) {
+        return candidates[0];
+      }
+      return undefined;
+    };
+
+    const existingSynByName = new Map<string, DogRecord[]>();
+    existingSynthetics.forEach((d) => {
+      const n = normalizePedigreeAlnum(d.name);
+      if (isGenericName(n)) return;
+      if (!existingSynByName.has(n)) existingSynByName.set(n, []);
+      existingSynByName.get(n)!.push(d);
+    });
+
+    const incomingOfficials = incomingCleanedRaw.filter((d) => !isSyntheticOrPlaceholderFolio(d));
+    const incomingSynthetics = incomingCleanedRaw.filter((d) => isSyntheticOrPlaceholderFolio(d));
+
+    const mergedToUpsert: DogRecord[] = [];
+    const matchedSynRegsToDelete = new Set<string>();
+
+    // Pass 1: Process incoming official records, pulling any existing genogram/extraFields/photos on the same dog or superseded GENOREF-* row
+    incomingOfficials.forEach((rawOfficial) => {
+      const regKey = getDogStorageMapKey(rawOfficial);
+      const existingSameReg = regKey ? existingOfficialByReg.get(regKey) : undefined;
+      let merged = existingSameReg ? mergeDogRecords(rawOfficial, existingSameReg) : rawOfficial;
+
+      const n = normalizePedigreeAlnum(merged.name);
+      if (!isGenericName(n)) {
+        const synCands = existingSynByName.get(n) || [];
+        const matchedSyn = matchByIdentity(merged, synCands, synCands.length);
+        if (matchedSyn) {
+          merged = mergeDogRecords(merged, matchedSyn);
+          const synStorageKey = (matchedSyn.storageKey || matchedSyn.regNumber || '').replace(/\*/g, '').trim().toUpperCase();
+          if (synStorageKey) matchedSynRegsToDelete.add(synStorageKey);
+        }
+      }
+      mergedToUpsert.push(merged);
+    });
+
+    // Build lookup of all official records (including just-processed incoming officials)
+    const knownByName = new Map<string, DogRecord[]>();
+    const combinedOfficialPool = deduplicateDogList([...existingOfficials, ...mergedToUpsert]);
+    combinedOfficialPool.forEach((d) => {
+      if (isSyntheticOrPlaceholderFolio(d)) return;
+      const n = normalizePedigreeAlnum(d.name);
+      if (isGenericName(n)) return;
+      if (!knownByName.has(n)) knownByName.set(n, []);
+      knownByName.get(n)!.push(d);
+    });
+
+    // Pass 2: Process incoming Genograma/Homologación rows WITHOUT folios:
+    // If they match a registered official dog, merge their pedigree tree directly onto that official dog in Supabase (never creating a duplicate row!)
+    incomingSynthetics.forEach((syn) => {
+      const n = normalizePedigreeAlnum(syn.name);
+      const cands = !isGenericName(n) ? knownByName.get(n) || [] : [];
+      const matchedOfficial = matchByIdentity(syn, cands, cands.length);
+      if (matchedOfficial) {
+        const enrichedOfficial = mergeDogRecords(matchedOfficial, syn);
+        mergedToUpsert.push(enrichedOfficial);
+        const synKey = (syn.storageKey || syn.regNumber || '').replace(/\*/g, '').trim().toUpperCase();
+        if (synKey && existingSynByName.get(n)?.some((es) => (es.storageKey || es.regNumber || '').toUpperCase() === synKey)) {
+          matchedSynRegsToDelete.add(synKey);
+        }
+      } else {
+        mergedToUpsert.push(syn);
+      }
+    });
+
+    const incomingCleaned = mergedToUpsert;
+    const addedCount = incomingCleanedRaw.length;
+
+    setAllRecords((prevDogs) => deduplicateDogList([...prevDogs, ...incomingCleaned]));
+
+    // Delete any matched superseded GENOREF-* / SIN-FOLIO-* rows from Supabase via service_role
+    if (matchedSynRegsToDelete.size > 0) {
+      const delList = Array.from(matchedSynRegsToDelete);
+      try {
+        let serverDeleted = false;
+        try {
+          const delRes = await fetch('/api/registry/batch-delete', {
+            method: 'POST',
+            cache: 'no-store',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ regs: delList }),
+          });
+          if (delRes.ok) {
+            serverDeleted = true;
+          }
+        } catch {}
+
+        if (!serverDeleted) {
+          for (let i = 0; i < delList.length; i += 100) {
+            const batch = delList.slice(i, i + 100);
+            await supabase.from('perros').delete().in('numero_registro', batch);
+          }
+        }
+        const delAlnumSet = new Set(delList.map((r) => normalizePedigreeAlnum(r)));
+        setAllRecords((prev) => prev.filter((d) => !delAlnumSet.has(getDogStorageMapKey(d))));
+      } catch (cleanupErr) {
+        console.warn('Superseded synthetic cleanup warning:', cleanupErr);
+      }
+    }
+
+    // Also clean up legacy INBR-EXCEL-*, INBR-TMP-*, SIN-FOLIO-*, and GENOREF-* ghost records matching incoming official chip + name
     const realChipFolioPairs = incomingCleaned
       .filter(
         (d) =>
-          !d.isGenogramRef &&
-          d.regNumber &&
-          !d.regNumber.toUpperCase().startsWith('INBR-EXCEL-') &&
+          !isSyntheticOrPlaceholderFolio(d) &&
           hasRealMicrochip(d.microchip)
       )
       .map((d) => ({
         chip: d.microchip.trim(),
+        nameAlnum: normalizePedigreeAlnum(d.name),
         newReg: d.regNumber.replace(/\*/g, '').trim().toUpperCase(),
       }));
 
     if (realChipFolioPairs.length > 0) {
       const chipsToCheck = realChipFolioPairs.map((p) => p.chip);
       try {
-        const { data: excelDupes } = await supabase
+        const { data: ghostDupes } = await supabase
           .from('perros')
-          .select('numero_registro, chip')
-          .ilike('numero_registro', 'INBR-EXCEL-%')
+          .select('numero_registro, chip, nombre')
+          .or('numero_registro.ilike.INBR-EXCEL-%,numero_registro.ilike.INBR-TMP-%,numero_registro.ilike.SIN-FOLIO-%,numero_registro.ilike.GENOREF-%')
           .in('chip', chipsToCheck);
 
-        if (excelDupes && excelDupes.length > 0) {
-          const regsToDelete = excelDupes.map((r: any) => r.numero_registro).filter(Boolean);
+        if (ghostDupes && ghostDupes.length > 0) {
+          const regsToDelete = ghostDupes
+            .filter((r: any) => {
+              const rChip = (r.chip || '').trim();
+              const rName = normalizePedigreeAlnum(r.nombre);
+              return realChipFolioPairs.some(
+                (p) =>
+                  p.chip === rChip &&
+                  (!p.nameAlnum || !rName || p.nameAlnum === rName || rName.startsWith('EJEMPLAR'))
+              );
+            })
+            .map((r: any) => r.numero_registro)
+            .filter(Boolean);
           if (regsToDelete.length > 0) {
-            await supabase.from('perros').delete().in('numero_registro', regsToDelete);
+            let serverDeleted = false;
+            try {
+              const delRes = await fetch('/api/registry/batch-delete', {
+                method: 'POST',
+                cache: 'no-store',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ regs: regsToDelete }),
+              });
+              if (delRes.ok) {
+                serverDeleted = true;
+              }
+            } catch {}
+            if (!serverDeleted) {
+              await supabase.from('perros').delete().in('numero_registro', regsToDelete);
+            }
             const deleteSet = new Set(regsToDelete.map((r: string) => normalizePedigreeAlnum(r)));
             setAllRecords((prev) => prev.filter((d) => !deleteSet.has(getDogStorageMapKey(d))));
           }
         }
       } catch (cleanupErr) {
-        console.warn('INBR-EXCEL ghost cleanup warning:', cleanupErr);
+        console.warn('Ghost cleanup warning:', cleanupErr);
       }
     }
 
@@ -686,6 +927,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     // 1. Primary path: chunked server-side service_role upsert (/api/registry/batch-upsert)
     const serverChunkSize = 200;
     const failedServerRecords: any[] = [];
+    let abortAnonFallback = false;
     for (let i = 0; i < recordsToInsert.length; i += serverChunkSize) {
       const chunk = recordsToInsert.slice(i, i + serverChunkSize);
       try {
@@ -695,8 +937,12 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ records: chunk }),
         });
+        let sJson: any = null;
+        try {
+          sJson = await serverRes.json();
+        } catch {}
+
         if (serverRes.ok) {
-          const sJson = await serverRes.json();
           if (typeof sJson?.savedCount === 'number' && sJson.savedCount > 0) {
             supabaseSaved += sJson.savedCount;
             if (sJson.errorMessage && !firstSupabaseError) firstSupabaseError = sJson.errorMessage;
@@ -706,6 +952,12 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             failedServerRecords.push(...chunk);
           }
         } else {
+          const srvMsg = sJson?.errorMessage || sJson?.error || `Error HTTP ${serverRes.status} del servidor`;
+          if (!firstSupabaseError) firstSupabaseError = srvMsg;
+          if (serverRes.status === 503) {
+            abortAnonFallback = true;
+            break;
+          }
           failedServerRecords.push(...chunk);
         }
       } catch (serverErr) {
@@ -714,8 +966,8 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     }
 
-    // 2. Direct Supabase fallback for any chunk not saved by server route
-    if (failedServerRecords.length > 0) {
+    // 2. Direct Supabase fallback for any chunk not saved by server route (skipped if server reported missing service_role key)
+    if (failedServerRecords.length > 0 && !abortAnonFallback) {
       const batchSize = 100;
       try {
         for (let i = 0; i < failedServerRecords.length; i += batchSize) {
@@ -823,12 +1075,15 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ targetReg: resolvedTargetReg, dbPatch }),
           });
-          if (serverRes.ok) {
-            const sJson = await serverRes.json();
-            if (sJson?.success) {
-              updatedViaServer = true;
-              notInDbYet = Boolean(sJson.notInDbYet);
-            }
+          let sJson: any = null;
+          try {
+            sJson = await serverRes.json();
+          } catch {}
+          if (serverRes.ok && sJson?.success) {
+            updatedViaServer = true;
+            notInDbYet = Boolean(sJson.notInDbYet);
+          } else if (serverRes.status === 503 || (!serverRes.ok && sJson?.error)) {
+            return { success: false, error: sJson?.error || `Error HTTP ${serverRes.status} actualizando en servidor.` };
           }
         } catch (srvErr) {
           console.warn('Server update-dog fallback to direct Supabase:', srvErr);
@@ -863,11 +1118,17 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           }
           return d;
         });
-        const finalRecords = !foundInList && currentDog ? [{ ...currentDog, ...patch }, ...nextList] : nextList;
+        const finalRecords = deduplicateDogList(
+          !foundInList && currentDog ? [{ ...currentDog, ...patch }, ...nextList] : nextList
+        );
         if (typeof window !== 'undefined') {
           try {
             localStorage.setItem(LOCAL_STORAGE_DOGS_KEY, JSON.stringify(finalRecords));
-          } catch {}
+          } catch {
+            try {
+              localStorage.removeItem(LOCAL_STORAGE_DOGS_KEY);
+            } catch {}
+          }
         }
         return finalRecords;
       });
@@ -891,13 +1152,36 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     const dbKey = (matched?.storageKey || targetReg).replace(/\*/g, '').trim().toUpperCase();
 
     try {
-      const { error } = await supabase
-        .from('perros')
-        .delete()
-        .in('numero_registro', [dbKey, `*${dbKey}*`]);
+      let deletedViaServer = false;
+      try {
+        const srvRes = await fetch('/api/registry/delete-dog', {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ targetReg: dbKey }),
+        });
+        let sJson: any = null;
+        try {
+          sJson = await srvRes.json();
+        } catch {}
+        if (srvRes.ok && sJson?.success) {
+          deletedViaServer = true;
+        } else if (srvRes.status === 503 || (!srvRes.ok && sJson?.error)) {
+          return { success: false, error: sJson?.error || `Error HTTP ${srvRes.status} al eliminar en servidor.` };
+        }
+      } catch (srvErr) {
+        console.warn('Server delete-dog fallback to direct Supabase:', srvErr);
+      }
 
-      if (error) {
-        return { success: false, error: error.message };
+      if (!deletedViaServer) {
+        const { error } = await supabase
+          .from('perros')
+          .delete()
+          .in('numero_registro', [dbKey, `*${dbKey}*`]);
+
+        if (error) {
+          return { success: false, error: error.message };
+        }
       }
 
       setAllRecords((prev) => prev.filter((d) => normalizePedigreeAlnum(d.regNumber) !== targetAlnum && getDogStorageMapKey(d) !== targetAlnum));
@@ -917,12 +1201,15 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           method: 'POST',
           cache: 'no-store',
         });
-        if (res.ok) {
-          const json = await res.json();
-          if (json?.success) {
-            handledByServer = true;
-            deletedCount = Number(json.deletedCount) || 0;
-          }
+        let json: any = null;
+        try {
+          json = await res.json();
+        } catch {}
+        if (res.ok && json?.success) {
+          handledByServer = true;
+          deletedCount = Number(json.deletedCount) || 0;
+        } else if (res.status === 503 || (!res.ok && json?.error)) {
+          return { success: false, error: json?.error || `Error HTTP ${res.status} al limpiar.` };
         }
       } catch {}
 
@@ -951,13 +1238,34 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const clearAllDogs = async (): Promise<{ success: boolean; error?: string }> => {
     try {
-      const { error } = await supabase
-        .from('perros')
-        .delete()
-        .not('numero_registro', 'is', null);
+      let clearedViaServer = false;
+      try {
+        const srvRes = await fetch('/api/registry/clear-all', {
+          method: 'POST',
+          cache: 'no-store',
+        });
+        let sJson: any = null;
+        try {
+          sJson = await srvRes.json();
+        } catch {}
+        if (srvRes.ok && sJson?.success) {
+          clearedViaServer = true;
+        } else if (srvRes.status === 503 || (!srvRes.ok && sJson?.error)) {
+          return { success: false, error: sJson?.error || `Error HTTP ${srvRes.status} vaciando base de datos.` };
+        }
+      } catch (srvErr) {
+        console.warn('Server clear-all fallback to direct Supabase:', srvErr);
+      }
 
-      if (error) {
-        return { success: false, error: error.message };
+      if (!clearedViaServer) {
+        const { error } = await supabase
+          .from('perros')
+          .delete()
+          .not('numero_registro', 'is', null);
+
+        if (error) {
+          return { success: false, error: error.message };
+        }
       }
 
       setAllRecords([]);
