@@ -244,7 +244,23 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
     imageUrl: '',
   });
   const [dogActionMessage, setDogActionMessage] = useState<string | null>(null);
+  const [serverWriteKeyMissing, setServerWriteKeyMissing] = useState<boolean>(false);
   const [isSavingDogEdit, setIsSavingDogEdit] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    fetch('/api/health', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setServerWriteKeyMissing(data.hasServiceRoleKey === false);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
   const [isUploadingEditPhoto, setIsUploadingEditPhoto] = useState<boolean>(false);
   const [isUploadingQuickPhoto, setIsUploadingQuickPhoto] = useState<boolean>(false);
   const [isUploadingGenPhoto, setIsUploadingGenPhoto] = useState<boolean>(false);
@@ -2435,6 +2451,20 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   </div>
                 </div>
 
+                {serverWriteKeyMissing && (
+                  <div className="p-4 rounded-2xl bg-rose-950/85 border-2 border-rose-500 text-rose-100 text-xs flex items-start gap-3">
+                    <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <strong className="block text-rose-200 text-sm">
+                        Vista publicada sin llave de escritura (SUPABASE_SERVICE_ROLE_KEY)
+                      </strong>
+                      <p className="text-rose-200/90 leading-relaxed">
+                        En este enlace publicado falta la variable <span className="font-mono font-bold text-white">SUPABASE_SERVICE_ROLE_KEY</span> en Secrets, por lo que Supabase bloquea guardados o cambios (RLS). Configúrala en Secrets de AI Studio y vuelve a publicar, o abre desde la vista previa de desarrollo.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {/* 3 Metric Summary Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <div className="p-4 rounded-2xl bg-[#0D0D0D] border border-[#D4AF37]/30 flex items-center justify-between shadow-md">
@@ -2737,6 +2767,20 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     </span>
                   </div>
                 </div>
+
+                {serverWriteKeyMissing && (
+                  <div className="p-4 rounded-2xl bg-rose-950/85 border-2 border-rose-500 text-rose-100 text-xs flex items-start gap-3">
+                    <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1">
+                      <strong className="block text-rose-200 text-sm">
+                        Vista publicada sin llave de escritura (SUPABASE_SERVICE_ROLE_KEY)
+                      </strong>
+                      <p className="text-rose-200/90 leading-relaxed">
+                        En este enlace publicado falta la variable <span className="font-mono font-bold text-white">SUPABASE_SERVICE_ROLE_KEY</span> en Secrets, por lo que Supabase bloquea guardados, fotos nuevas o eliminaciones (RLS). Configúrala en Secrets de AI Studio y vuelve a publicar, o abre desde la vista previa de desarrollo.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {dogActionMessage && (() => {
                   const isErr = /^(no se pudo|error|para registros|el ejemplar .* ya está registrado|falta configurar)/i.test(dogActionMessage.trim());

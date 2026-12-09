@@ -921,15 +921,43 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     const recordsToInsert = Array.from(dedupedRecordsMap.values());
 
+    const formatRlsError = (rawMsg?: string): string | undefined => {
+      if (!rawMsg) return rawMsg;
+      if (/row-level security policy/i.test(rawMsg)) {
+        return 'Supabase bloqueó la escritura por política de seguridad (RLS). Si estás en el enlace publicado, agrega SUPABASE_SERVICE_ROLE_KEY en Secrets y vuelve a publicar; si estás en desarrollo, recarga la página (Ctrl+F5) para actualizar la app.';
+      }
+      return rawMsg;
+    };
+
     let supabaseSaved = 0;
     let firstSupabaseError: string | undefined;
 
-    // 1. Primary path: chunked server-side service_role upsert (/api/registry/batch-upsert)
-    const serverChunkSize = 200;
+    // 1. Primary path: byte-safe chunked server-side service_role upsert (/api/registry/batch-upsert)
+    const serverChunks: any[][] = [];
+    let currentChunk: any[] = [];
+    let currentBytes = 0;
+    const MAX_CHUNK_RECORDS = 40;
+    const MAX_CHUNK_BYTES = 160 * 1024;
+    for (const rec of recordsToInsert) {
+      const recBytes = JSON.stringify(rec).length;
+      if (
+        currentChunk.length >= MAX_CHUNK_RECORDS ||
+        (currentChunk.length > 0 && currentBytes + recBytes > MAX_CHUNK_BYTES)
+      ) {
+        serverChunks.push(currentChunk);
+        currentChunk = [];
+        currentBytes = 0;
+      }
+      currentChunk.push(rec);
+      currentBytes += recBytes;
+    }
+    if (currentChunk.length > 0) {
+      serverChunks.push(currentChunk);
+    }
+
     const failedServerRecords: any[] = [];
     let abortAnonFallback = false;
-    for (let i = 0; i < recordsToInsert.length; i += serverChunkSize) {
-      const chunk = recordsToInsert.slice(i, i + serverChunkSize);
+    for (const chunk of serverChunks) {
       try {
         const serverRes = await fetch('/api/registry/batch-upsert', {
           method: 'POST',
@@ -945,20 +973,31 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         if (serverRes.ok) {
           if (typeof sJson?.savedCount === 'number' && sJson.savedCount > 0) {
             supabaseSaved += sJson.savedCount;
-            if (sJson.errorMessage && !firstSupabaseError) firstSupabaseError = sJson.errorMessage;
+            if (sJson.errorMessage && !firstSupabaseError) {
+              firstSupabaseError = formatRlsError(sJson.errorMessage);
+            }
             if (typeof sJson.totalInDb === 'number') setSupabaseTotalCount(sJson.totalInDb);
           } else {
-            if (sJson?.errorMessage && !firstSupabaseError) firstSupabaseError = sJson.errorMessage;
-            failedServerRecords.push(...chunk);
+            if (sJson?.errorMessage && !firstSupabaseError) {
+              firstSupabaseError = formatRlsError(sJson.errorMessage);
+            }
+            if (serverRes.status !== 200) {
+              failedServerRecords.push(...chunk);
+            } else {
+              abortAnonFallback = true;
+            }
           }
         } else {
-          const srvMsg = sJson?.errorMessage || sJson?.error || `Error HTTP ${serverRes.status} del servidor`;
+          const srvMsg = formatRlsError(
+            sJson?.errorMessage || sJson?.error || `Error HTTP ${serverRes.status} del servidor`
+          );
           if (!firstSupabaseError) firstSupabaseError = srvMsg;
-          if (serverRes.status === 503) {
+          if (serverRes.status === 404) {
+            failedServerRecords.push(...chunk);
+          } else {
             abortAnonFallback = true;
             break;
           }
-          failedServerRecords.push(...chunk);
         }
       } catch (serverErr) {
         console.warn('Server batch-upsert chunk fallback to direct Supabase:', serverErr);
@@ -966,7 +1005,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     }
 
-    // 2. Direct Supabase fallback for any chunk not saved by server route (skipped if server reported missing service_role key)
+    // 2. Direct Supabase fallback ONLY if endpoint 404/unreachable (never overwrite real server errors)
     if (failedServerRecords.length > 0 && !abortAnonFallback) {
       const batchSize = 100;
       try {
@@ -977,7 +1016,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             .upsert(batch, { onConflict: 'numero_registro' });
           if (error) {
             console.warn('Supabase batch upsert warning:', error);
-            if (!firstSupabaseError) firstSupabaseError = error.message;
+            if (!firstSupabaseError) firstSupabaseError = formatRlsError(error.message);
             for (const singleRow of batch) {
               const { error: singleErr } = await supabase
                 .from('perros')
@@ -985,7 +1024,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
               if (!singleErr) {
                 supabaseSaved += 1;
               } else if (!firstSupabaseError) {
-                firstSupabaseError = singleErr.message;
+                firstSupabaseError = formatRlsError(singleErr.message);
               }
             }
           } else {
@@ -995,7 +1034,7 @@ export const RegistryProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } catch (err: any) {
         console.warn('Network error saving to Supabase:', err);
         if (!firstSupabaseError) {
-          firstSupabaseError = err?.message || 'Error de red al guardar en Supabase';
+          firstSupabaseError = formatRlsError(err?.message || 'Error de red al guardar en Supabase');
         }
       }
     }

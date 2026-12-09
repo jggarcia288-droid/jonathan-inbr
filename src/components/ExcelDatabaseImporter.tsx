@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import * as XLSX from 'xlsx';
 import { useRegistry } from '../context/RegistryContext';
 import { DogRecord } from '../data/registryData';
@@ -92,8 +92,27 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
   const [confirmCleanupOpen, setConfirmCleanupOpen] = useState(false);
   const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [serverWriteKeyMissing, setServerWriteKeyMissing] = useState<boolean>(false);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    fetch('/api/health', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data && data.hasServiceRoleKey === false) {
+          setServerWriteKeyMissing(true);
+        } else if (active && data?.hasServiceRoleKey === true) {
+          setServerWriteKeyMissing(false);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen]);
 
   const [importerTab, setImporterTab] = useState<'excel' | 'single'>('excel');
   const [singleMode, setSingleMode] = useState<'existing' | 'new'>('existing');
@@ -1256,6 +1275,21 @@ export const ExcelDatabaseImporter: React.FC<ExcelDatabaseImporterProps> = ({
               </span>
             </div>
           </div>
+
+          {serverWriteKeyMissing && (
+            <div className="p-4 rounded-2xl bg-rose-950/80 border-2 border-rose-500 text-rose-100 text-xs flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <strong className="block text-rose-200 text-sm">
+                  Estás usando una versión publicada sin la llave de escritura configurada (SUPABASE_SERVICE_ROLE_KEY)
+                </strong>
+                <p className="text-rose-200/90 leading-relaxed">
+                  Por seguridad de Supabase (RLS), esta vista publicada no puede guardar o borrar registros hasta que configures{' '}
+                  <span className="font-mono font-bold text-white">SUPABASE_SERVICE_ROLE_KEY</span> en los Secrets de la app (o bien abre la vista previa de desarrollo <span className="font-mono font-bold text-white">ais-dev</span> donde ya está activa).
+                </p>
+              </div>
+            </div>
+          )}
 
           {tempFolioDogsCount > 0 && (
             <div className="p-3.5 rounded-2xl bg-amber-950/50 border border-amber-500/70 text-amber-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
