@@ -1,7 +1,7 @@
 import React from 'react';
 import { useTranslation, LANGUAGES, SupportedLocale } from '../context/LanguageContext';
 import { useDynamicContent } from '../utils/dynamicContent';
-import { Shield, Sparkles, Heart } from 'lucide-react';
+import { ExternalLink, Dna } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   const { locale, setLocale, t } = useTranslation();
@@ -67,8 +67,8 @@ export const Footer: React.FC = () => {
             </h4>
             <ul className="space-y-2 text-xs">
               <li>
-                <a href="#blood-data" className="hover:text-[#C9A86A] transition-colors">
-                  INBR ICCR Bloods Data
+                <a href="#verificacion" className="hover:text-[#C9A86A] transition-colors">
+                  Verificación de Pedigree y Registro
                 </a>
               </li>
               <li>
@@ -102,7 +102,7 @@ export const Footer: React.FC = () => {
             <ul className="space-y-2 text-xs">
               <li>
                 <a href="#verificacion" className="hover:text-[#C9A86A] transition-colors">
-                  Verificación de Microchip
+                  Verificación de Pedigree &amp; Microchip
                 </a>
               </li>
               <li>
@@ -144,6 +144,36 @@ export const Footer: React.FC = () => {
               </li>
             </ul>
           </div>
+        </div>
+
+        {/* External Partner Tool (Separate from INBR Verification) */}
+        <div className="py-6 border-b border-neutral-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 max-w-2xl">
+            <div className="w-9 h-9 rounded-xl bg-[#14120C] border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0 mt-0.5">
+              <Dna className="w-4 h-4" />
+            </div>
+            <div>
+              <span className="text-[10px] uppercase tracking-wider text-[#D4AF37] font-semibold block mb-0.5">
+                Plataforma Externa Aliada (No es buscador oficial de folios INBR)
+              </span>
+              <h5 className="text-xs font-bold text-white">
+                ICCR Bloods Data · The Bully Bloods Data
+              </h5>
+              <p className="text-[11px] text-neutral-400 leading-relaxed mt-0.5">
+                Sitio web externo independiente que colabora con INBR para consultar pedigrees visuales y líneas de sangre externas. Para verificar tu registro oficial INBR, usa la sección Verificación de Pedigree.
+              </p>
+            </div>
+          </div>
+
+          <a
+            href="https://thebullybloodsdata.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#14120C] border border-[#D4AF37]/50 hover:border-[#FFE885] hover:bg-[#1E1A10] text-xs font-bold text-[#FFE885] transition-all whitespace-nowrap shrink-0"
+          >
+            <span>Abrir ICCR Bloods Data</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
         </div>
 
         {/* Bottom Bar */}

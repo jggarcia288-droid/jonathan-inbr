@@ -1006,8 +1006,8 @@ export const DEFAULT_DYNAMIC_CONTENT: DynamicContentConfig = {
   // Campeones & Verificación
   championsTitle: 'Tabla de Puntuación & Campeones Oficiales',
   championsSubtitle: 'Ranking por puntos de exposición acumulados para la obtención del título Champion (CH) y Grand Champion (GR CH).',
-  verificationTitle: 'Consulta Segura de Autenticidad Oficial',
-  verificationSubtitle: 'Ingresa el folio oficial o microchip ISO para consultar el estado de validez oficial y acceder a la documentación autorizada del ejemplar.',
+  verificationTitle: 'Verificación de Pedigree, Registro y Microchip',
+  verificationSubtitle: 'Ingresa el número de registro oficial INBR, microchip ISO o nombre completo del ejemplar para validar su autenticidad y consultar su árbol genealógico.',
 
   // Camadas & Formularios
   liveLitterTitle: 'Registro de Camada en Vivo con Validación de Cámara',

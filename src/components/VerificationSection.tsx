@@ -123,14 +123,18 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#18140B] border border-[#D4AF37]/50 mb-3 shadow-[0_0_15px_rgba(212,175,55,0.25)]">
             <Lock className="w-4 h-4 text-[#D4AF37]" />
             <span className="text-xs font-bold text-[#FFE885] tracking-widest uppercase">
-              CONSULTA PRIVADA Y CONFIDENCIAL • CERTIFICACIÓN OFICIAL INBR
+              VERIFICACIÓN OFICIAL DE PEDIGREE Y REGISTRO • INBR
             </span>
           </div>
           <h2 className="text-3xl sm:text-5xl font-black text-white font-serif-luxury tracking-wide mb-3">
-            {content.verificationTitle || 'Verificación (Registro o Microchip)'}
+            {content.verificationTitle && content.verificationTitle !== 'Consulta Segura de Autenticidad Oficial'
+              ? content.verificationTitle
+              : 'Verificación de Pedigree, Registro y Microchip'}
           </h2>
           <p className="text-neutral-400 text-xs sm:text-sm max-w-xl mx-auto leading-relaxed">
-            {content.verificationSubtitle || 'Ingresa el número de registro oficial o microchip para consultar el estado del ejemplar en la base de datos central.'}
+            {content.verificationSubtitle && !content.verificationSubtitle.startsWith('Ingresa el folio oficial o microchip ISO para consultar')
+              ? content.verificationSubtitle
+              : 'Ingresa el número de registro oficial INBR, microchip ISO o nombre completo del ejemplar para validar su autenticidad y consultar su árbol genealógico (3 a 8 generaciones).'}
           </p>
         </div>
 
@@ -143,7 +147,7 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Ingresa tu N° de Registro Oficial o Microchip..."
+                placeholder="Ingresa Folio INBR, Microchip ISO o Nombre del Ejemplar..."
                 className="w-full pl-12 pr-11 py-4 rounded-2xl bg-[#0F0E0B] border-2 border-[#D4AF37]/60 text-white font-mono text-xs sm:text-sm placeholder-neutral-500 focus:outline-none focus:border-[#FFE885] shadow-inner"
               />
               {query && (
@@ -165,10 +169,10 @@ export const VerificationSection: React.FC<VerificationSectionProps> = ({
             <button
               type="submit"
               disabled={isSearchingOnline}
-              className="px-8 py-4 rounded-2xl font-black text-xs sm:text-sm text-black bg-gold-gradient hover:brightness-110 active:scale-95 hover:scale-105 transition-all shadow-xl shrink-0 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              className="px-7 py-4 rounded-2xl font-black text-xs sm:text-sm text-black bg-gold-gradient hover:brightness-110 active:scale-95 hover:scale-105 transition-all shadow-xl shrink-0 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 whitespace-nowrap"
             >
               <ShieldCheck className="w-4 h-4" />
-              <span>{isSearchingOnline ? 'Buscando...' : 'Verificar Registro'}</span>
+              <span>{isSearchingOnline ? 'Buscando...' : 'Verificar Pedigree'}</span>
             </button>
           </form>
 

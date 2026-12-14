@@ -85,7 +85,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const primaryNavLinks = [
     { href: '#inicio', label: 'Inicio' },
     { href: '#razas', label: 'Razas' },
-    { href: '#verificacion', label: 'Verificación' },
+    { href: '#verificacion', label: 'Verificación de Pedigree' },
     { href: '#eventos', label: 'Eventos' },
     { href: '#formularios', label: 'Trámites en Línea' },
     { href: '#criadores', label: 'Criadores' },
@@ -143,18 +143,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <a
                   key={link.href}
                   href={link.href}
-                  className="px-2.5 py-1.5 text-xs xl:text-[13px] font-bold text-neutral-200 hover:text-[#FFE885] hover:bg-[#1C160B] rounded-lg border border-transparent hover:border-[#D4AF37]/40 transition-all whitespace-nowrap"
+                  className="px-2 py-1.5 text-xs xl:text-[13px] font-bold text-neutral-200 hover:text-[#FFE885] hover:bg-[#1C160B] rounded-lg border border-transparent hover:border-[#D4AF37]/40 transition-all whitespace-nowrap shrink-0"
                 >
                   {link.label}
                 </a>
               ))}
 
               {/* Más Secciones Dropdown */}
-              <div className="relative z-50" ref={moreMenuRef}>
+              <div className="relative z-50 shrink-0" ref={moreMenuRef}>
                 <button
                   type="button"
                   onClick={() => setMoreMenuOpen(!moreMenuOpen)}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 text-xs xl:text-[13px] font-bold rounded-lg border transition-all ${
+                  className={`flex items-center gap-1 px-2 py-1.5 text-xs xl:text-[13px] font-bold rounded-lg border transition-all whitespace-nowrap shrink-0 ${
                     moreMenuOpen
                       ? 'text-[#FFE885] bg-[#1C160B] border-[#D4AF37]'
                       : 'text-neutral-300 hover:text-white border-transparent hover:border-neutral-700'
@@ -430,20 +430,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                 )}
               </div>
 
-              {/* EXTERNAL TREE TOOL */}
-              <a
-                href="https://thebullybloodsdata.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-between p-3 rounded-xl bg-[#16140F] border border-[#D4AF37]/40 text-[#FFE885] text-xs font-bold shadow hover:border-[#FFDF73] transition-all"
-              >
-                <div className="flex items-center gap-2">
-                  <Dna className="w-4 h-4 text-[#D4AF37]" />
-                  <span className="truncate">INBR ICCR Bloods Data (Crear Árbol con Fotos)</span>
-                </div>
-                <ExternalLink className="w-3.5 h-3.5 text-[#FFE885]" />
-              </a>
-
               {/* CLEAN NAVIGATION LINKS (NO DUPLICATES) */}
               <div className="space-y-1 pt-1">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-400 block font-bold mb-1">
@@ -462,6 +448,30 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </a>
                   ))}
                 </div>
+              </div>
+
+              {/* EXTERNAL PARTNER TOOL (Clearly separated from official INBR verification) */}
+              <div className="pt-2 border-t border-neutral-800/80 space-y-1.5">
+                <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-400 block font-bold">
+                  Plataforma Externa Asociada (No es registro INBR):
+                </span>
+                <a
+                  href="https://thebullybloodsdata.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-between p-3 rounded-xl bg-[#12100C] border border-neutral-700/80 hover:border-[#D4AF37]/60 text-neutral-200 hover:text-[#FFE885] text-xs font-bold transition-all"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Dna className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                    <div className="min-w-0 text-left">
+                      <div className="truncate">ICCR Bloods Data (Sitio Externo)</div>
+                      <div className="text-[10px] font-normal text-neutral-400 truncate">
+                        Árboles visuales y líneas de sangre externas
+                      </div>
+                    </div>
+                  </div>
+                  <ExternalLink className="w-3.5 h-3.5 text-neutral-400 shrink-0 ml-2" />
+                </a>
               </div>
             </div>
 

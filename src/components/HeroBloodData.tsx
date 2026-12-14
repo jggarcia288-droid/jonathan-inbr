@@ -4,7 +4,8 @@ import { useDynamicContent } from '../utils/dynamicContent';
 import { BREED_IMAGES } from '../utils/breedImages';
 import { 
   Sparkles, 
-  ArrowRight
+  ArrowRight,
+  ShieldCheck
 } from 'lucide-react';
 
 interface HeroBloodDataProps {
@@ -18,6 +19,14 @@ export const HeroBloodData: React.FC<HeroBloodDataProps> = () => {
   const { content } = useDynamicContent();
 
   const bannerImgUrl = content.heroBannerUrl || BREED_IMAGES.heroBanner;
+
+  const handleGoToVerification = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    const el = document.getElementById('verificacion');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
 
   return (
     <section id="inicio" className="relative pt-10 pb-20 md:pt-16 md:pb-28 overflow-hidden bg-[#050505]">
@@ -62,7 +71,7 @@ export const HeroBloodData: React.FC<HeroBloodDataProps> = () => {
 
           {/* Badge */}
           <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#18140B] border border-[#D4AF37]/60 mb-5 shadow-[0_0_20px_rgba(212,175,55,0.25)] hover:scale-105 transition-transform">
-            <Sparkles className="w-4 h-4 text-[#FFE885] animate-pulse" />
+            <Sparkles className="w-4 h-4 text-[#FFE885]" />
             <span className="text-xs md:text-sm font-bold text-[#FFE885] tracking-wider uppercase">
               {content.heroBadge || t('hero.badge')}
             </span>
@@ -81,18 +90,17 @@ export const HeroBloodData: React.FC<HeroBloodDataProps> = () => {
             {content.heroSubtitle || t('hero.subtitle')}
           </p>
 
-          {/* Single Action Button: INBR ICCR Bloods Data */}
+          {/* Primary Action Button: Verificación de Pedigree y Registro INBR */}
           <div className="flex items-center justify-center mb-12">
             <a
-              href="https://thebullybloodsdata.com"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2 px-8 py-4 rounded-2xl font-black text-xs sm:text-sm text-black bg-gold-gradient hover:brightness-110 active:scale-95 hover:scale-105 transition-all shadow-[0_0_30px_rgba(212,175,55,0.5)]"
-              title="Acceder a INBR ICCR Bloods Data"
+              href="#verificacion"
+              onClick={handleGoToVerification}
+              className="inline-flex items-center gap-2.5 px-8 py-4 rounded-2xl font-black text-xs sm:text-sm text-black bg-gold-gradient hover:brightness-110 active:scale-95 hover:scale-105 transition-all shadow-[0_0_30px_rgba(212,175,55,0.5)] whitespace-nowrap shrink-0"
+              title="Consultar registro oficial, microchip o pedigree INBR"
             >
-              <Sparkles className="w-4 h-4 text-black" />
-              <span>INBR ICCR Bloods Data</span>
-              <ArrowRight className="w-4 h-4 text-black" />
+              <ShieldCheck className="w-4 h-4 text-black shrink-0" />
+              <span>Verificación de Pedigree y Registro</span>
+              <ArrowRight className="w-4 h-4 text-black shrink-0" />
             </a>
           </div>
         </div>
