@@ -1299,7 +1299,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
             el.closest('#admin-modal-container') ||
             el.closest('#cms-inline-editor') ||
             el.closest('[data-no-dom-override="true"]') ||
-            (el.closest('#equipo') && !el.getAttribute('data-cms-key')) ||
+            (el.closest('#equipo, #galeria') && !el.getAttribute('data-cms-key')) ||
             el.classList.contains('no-print')
           ) {
             return;

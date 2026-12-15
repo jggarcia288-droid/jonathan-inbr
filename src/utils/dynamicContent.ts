@@ -1151,8 +1151,8 @@ export function assignDeterministicDomIds(): void {
     let counter = 0;
     candidates.forEach((el) => {
       if (isIgnoredAdminElement(el)) return;
-      // Never assign positional dom_* IDs inside dynamic #equipo cards
-      if (el.closest('#equipo') && !el.getAttribute('data-cms-key')) return;
+      // Never assign positional dom_* IDs inside dynamic #equipo or #galeria cards
+      if (el.closest('#equipo, #galeria') && !el.getAttribute('data-cms-key')) return;
       const rawText = el.textContent?.trim() || '';
       if (!rawText || rawText.length < 3) return;
       counter++;
@@ -1167,7 +1167,7 @@ export function assignDeterministicDomIds(): void {
 
 export function applyCustomTextOverridesToDom(overrides?: Record<string, string>) {
   if (typeof document === 'undefined' || !overrides) return;
-  const entries = Object.entries(overrides).filter(([key]) => !/^dom_equipo_/i.test(key));
+  const entries = Object.entries(overrides).filter(([key]) => !/^dom_(equipo|galeria)_/i.test(key));
   if (entries.length === 0) return;
 
   // Ensure all public DOM elements have deterministic data-dom-id attributes on clean sessions/mobile
@@ -1178,14 +1178,14 @@ export function applyCustomTextOverridesToDom(overrides?: Record<string, string>
     try {
       // 1. Selector by data-cms-key or data-dom-id
       const el = document.querySelector(`[data-cms-key="${key}"], [data-dom-id="${key}"]`);
-      if (el && !isIgnoredAdminElement(el) && !(el.closest('#equipo') && !el.getAttribute('data-cms-key')) && el.textContent !== val) {
+      if (el && !isIgnoredAdminElement(el) && !(el.closest('#equipo, #galeria') && !el.getAttribute('data-cms-key')) && el.textContent !== val) {
         el.textContent = val;
         return;
       }
       // 2. CSS selector if valid
       if (key.startsWith('#') || key.startsWith('.')) {
         const elSel = document.querySelector(key);
-        if (elSel && !isIgnoredAdminElement(elSel) && !(elSel.closest('#equipo') && !elSel.getAttribute('data-cms-key')) && elSel.textContent !== val) {
+        if (elSel && !isIgnoredAdminElement(elSel) && !(elSel.closest('#equipo, #galeria') && !elSel.getAttribute('data-cms-key')) && elSel.textContent !== val) {
           elSel.textContent = val;
         }
       }
@@ -1390,13 +1390,16 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
   const bullList = Array.isArray(config.bullBreedsList) && config.bullBreedsList.length > 0
     ? config.bullBreedsList
     : DEFAULT_DYNAMIC_CONTENT.bullBreedsList;
-  const galList = Array.isArray(config.galleryPhotos) ? config.galleryPhotos : DEFAULT_DYNAMIC_CONTENT.galleryPhotos;
+  const galList = ensureUniqueTeamIds(
+    Array.isArray(config.galleryPhotos) ? config.galleryPhotos : DEFAULT_DYNAMIC_CONTENT.galleryPhotos,
+    'gal'
+  );
   const rawOverrides = config.customTextOverrides || {};
 
   const cleanOverrides: Record<string, string> = {};
   Object.entries(rawOverrides).forEach(([k, v]) => {
-    // Strip legacy positional dom_equipo_* overrides which scramble #equipo cards across tabs
-    if (/^dom_equipo_/i.test(k)) return;
+    // Strip legacy positional dom_equipo_* and dom_galeria_* overrides which scramble dynamic cards
+    if (/^dom_(equipo|galeria)_/i.test(k)) return;
     if (!isMauro(k) && !isMauro(String(v))) {
       cleanOverrides[k] = cleanOfficialTerm(String(v));
     }

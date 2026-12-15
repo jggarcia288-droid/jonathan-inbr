@@ -160,7 +160,10 @@ export const GallerySection: React.FC = () => {
         </div>
 
         {/* Gallery Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
+        <div
+          data-no-dom-override="true"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8"
+        >
           {photos.map((photo) => {
             const topBadge = (photo.badgeLabel !== undefined ? photo.badgeLabel : 'ASOCIADO INBR').trim();
             const bottomLabel = (photo.footerLabel !== undefined ? photo.footerLabel : 'REGISTRO OFICIAL INBR').trim();
@@ -178,7 +181,6 @@ export const GallerySection: React.FC = () => {
                     alt={photo.title}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover object-center group-hover:scale-110 transition-transform duration-700"
-                    loading="lazy"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black via-black/20 to-transparent opacity-80 group-hover:opacity-60 transition-opacity" />
 
