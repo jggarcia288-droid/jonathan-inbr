@@ -83,32 +83,35 @@ export const Navbar: React.FC<NavbarProps> = ({
   const currentLang = LANGUAGES.find((l) => l.code === locale) || LANGUAGES[0];
 
   const primaryNavLinks = [
-    { href: '#inicio', label: 'Inicio' },
-    { href: '#razas', label: 'Razas' },
-    { href: '#verificacion', label: 'Verificación de Pedigree' },
-    { href: '#eventos', label: 'Eventos' },
-    { href: '#formularios', label: 'Trámites en Línea' },
-    { href: '#criadores', label: 'Criadores' },
+    { href: '#inicio', label: 'Inicio', alwaysInBar: true },
+    { href: '#razas', label: 'Razas', alwaysInBar: false },
+    { href: '#verificacion', label: 'Verificación de Pedigree', alwaysInBar: true },
+    { href: '#eventos', label: 'Eventos', alwaysInBar: false },
+    { href: '#formularios', label: 'Trámites', alwaysInBar: true },
+    { href: '#criadores', label: 'Criadores', alwaysInBar: false },
   ];
 
   const moreNavLinks = [
-    { href: '#galeria', label: 'Galería de Fotos' },
-    { href: '#quienes-somos', label: 'Quiénes Somos' },
-    { href: '#estandares', label: 'Estándares Raciales' },
-    { href: '#certificaciones', label: 'Certificaciones Oficiales' },
-    { href: '#campeones', label: 'Puntajes & Campeonatos' },
-    { href: '#edicion-especial', label: 'Edición Especial INBR' },
-    { href: '#equipo', label: 'Equipo Directivo & Jueces' },
-    { href: '#salon-fama', label: 'Salón de la Fama' },
-    { href: '#contacto', label: 'Contacto' },
+    { href: '#razas', label: 'Razas', hideOnXl: true },
+    { href: '#eventos', label: 'Eventos', hideOnXl: true },
+    { href: '#criadores', label: 'Criadores', hideOnXl: true },
+    { href: '#galeria', label: 'Galería de Fotos', hideOnXl: false },
+    { href: '#quienes-somos', label: 'Quiénes Somos', hideOnXl: false },
+    { href: '#estandares', label: 'Estándares Raciales', hideOnXl: false },
+    { href: '#certificaciones', label: 'Certificaciones Oficiales', hideOnXl: false },
+    { href: '#campeones', label: 'Puntajes & Campeonatos', hideOnXl: false },
+    { href: '#edicion-especial', label: 'Edición Especial INBR', hideOnXl: false },
+    { href: '#equipo', label: 'Equipo Directivo & Jueces', hideOnXl: false },
+    { href: '#salon-fama', label: 'Salón de la Fama', hideOnXl: false },
+    { href: '#contacto', label: 'Contacto', hideOnXl: false },
   ];
 
   return (
     <>
       <header className="navbar sticky top-0 z-50 bg-[#050505]/95 backdrop-blur-md border-b border-[#D4AF37]/35 shadow-[0_4px_30px_rgba(0,0,0,0.85)] w-full max-w-full">
         {/* Main Bar: Responsive, clean, without excessive top banner height */}
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 w-full">
-          <div className="flex items-center justify-between h-16 sm:h-20 gap-2 sm:gap-4">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 lg:px-6 w-full">
+          <div className="flex items-center justify-between h-16 sm:h-20 gap-2 sm:gap-3">
             
             {/* Left: Brand Identity with Official Medallion */}
             <a href="#" className="flex items-center gap-2 sm:gap-3 group shrink-0 min-w-0">
@@ -131,19 +134,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                     OFICIAL
                   </span>
                 </div>
-                <span className="hidden md:inline text-[10px] tracking-wider uppercase text-neutral-300 font-bold leading-tight truncate">
+                <span className="hidden xl:inline text-[10px] tracking-wider uppercase text-neutral-300 font-bold leading-tight truncate">
                   International Breeds Registry
                 </span>
               </div>
             </a>
 
             {/* Center: Desktop Navigation Links (hidden on mobile) */}
-            <nav className="navbar-nav hidden lg:flex items-center justify-center space-x-1 xl:space-x-1.5 flex-1 px-2 relative z-50">
+            <nav className="navbar-nav hidden lg:flex items-center justify-center gap-0.5 xl:gap-1 flex-1 px-1 relative z-50 min-w-0">
               {primaryNavLinks.map((link) => (
                 <a
                   key={link.href}
                   href={link.href}
-                  className="px-2 py-1.5 text-xs xl:text-[13px] font-bold text-neutral-200 hover:text-[#FFE885] hover:bg-[#1C160B] rounded-lg border border-transparent hover:border-[#D4AF37]/40 transition-all whitespace-nowrap shrink-0"
+                  className={`${link.alwaysInBar ? 'inline-flex' : 'hidden xl:inline-flex'} px-1.5 xl:px-2 py-1.5 text-xs xl:text-[13px] font-bold text-neutral-200 hover:text-[#FFE885] hover:bg-[#1C160B] rounded-lg border border-transparent hover:border-[#D4AF37]/40 transition-all whitespace-nowrap shrink-0`}
                 >
                   {link.label}
                 </a>
@@ -154,13 +157,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <button
                   type="button"
                   onClick={() => setMoreMenuOpen(!moreMenuOpen)}
-                  className={`flex items-center gap-1 px-2 py-1.5 text-xs xl:text-[13px] font-bold rounded-lg border transition-all whitespace-nowrap shrink-0 ${
+                  className={`flex items-center gap-1 px-1.5 xl:px-2 py-1.5 text-xs xl:text-[13px] font-bold rounded-lg border transition-all whitespace-nowrap shrink-0 ${
                     moreMenuOpen
                       ? 'text-[#FFE885] bg-[#1C160B] border-[#D4AF37]'
                       : 'text-neutral-300 hover:text-white border-transparent hover:border-neutral-700'
                   }`}
                 >
-                  <span>Más Secciones</span>
+                  <span>Más</span>
                   <ChevronDown className={`w-3.5 h-3.5 transition-transform ${moreMenuOpen ? 'rotate-180 text-[#FFDF73]' : ''}`} />
                 </button>
 
@@ -168,22 +171,60 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <div className="absolute left-0 top-full mt-2 w-72 rounded-2xl bg-[#0D0D0D]/98 backdrop-blur-xl border-2 border-[#D4AF37] shadow-[0_20px_50px_rgba(0,0,0,0.95),0_0_25px_rgba(212,175,55,0.35)] py-2 z-[70] animate-fadeIn max-h-[75vh] overflow-y-auto custom-scrollbar">
                     <div className="px-3.5 py-1.5 border-b border-neutral-800 text-[10px] font-mono text-[#D4AF37] uppercase font-bold tracking-wider flex items-center justify-between">
                       <span>Secciones Oficiales INBR</span>
-                      <span className="text-[9px] text-[#FFE885]/70">10 Secciones</span>
+                      <span className="text-[9px] text-[#FFE885]/70">Menú</span>
                     </div>
                     {moreNavLinks.map((item, idx) => (
                       <a
                         key={item.href}
                         href={item.href}
                         onClick={() => setMoreMenuOpen(false)}
-                        className="flex items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-neutral-300 hover:bg-[#1E190F] hover:text-[#FFE885] transition-all border-l-2 border-transparent hover:border-[#D4AF37]"
+                        className={`${item.hideOnXl ? 'flex xl:hidden' : 'flex'} items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-neutral-300 hover:bg-[#1E190F] hover:text-[#FFE885] transition-all border-l-2 border-transparent hover:border-[#D4AF37]`}
                       >
                         <span>{item.label}</span>
-                        <span className="text-[10px] text-neutral-600 font-mono">#{idx + 7}</span>
+                        <span className="text-[10px] text-neutral-600 font-mono">#{idx + 1}</span>
                       </a>
                     ))}
+
+                    <div className="mt-1 pt-2 border-t border-neutral-800 px-3 pb-1">
+                      <a
+                        href="https://thebullybloodsdata.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setMoreMenuOpen(false)}
+                        className="flex items-center justify-between p-2.5 rounded-xl bg-[#16130B] border border-[#D4AF37]/45 hover:border-[#FFE885] text-[#FFE885] transition-all"
+                      >
+                        <div className="min-w-0 pr-2">
+                          <div className="text-xs font-extrabold truncate">INBR ICCR Bloods Data</div>
+                          <div className="text-[10px] text-neutral-300 font-normal leading-snug">
+                            Herramienta extra · Generar árbol genealógico con fotos
+                          </div>
+                        </div>
+                        <ExternalLink className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                      </a>
+                    </div>
                   </div>
                 )}
               </div>
+
+              {/* Visible Extra Tool Button in Menu Bar: INBR ICCR Bloods Data */}
+              <a
+                href="https://thebullybloodsdata.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Herramienta extra externa: aquí puedes generar tu árbol genealógico con fotos (no reemplaza la Verificación de Pedigree INBR)"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#16130B] border border-[#D4AF37]/50 hover:border-[#FFE885] hover:bg-[#221C10] transition-all whitespace-nowrap shrink-0 ml-1"
+              >
+                <Dna className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                <span className="flex flex-col text-left leading-tight">
+                  <span className="text-[11px] font-extrabold text-[#FFE885]">
+                    INBR ICCR Bloods Data
+                  </span>
+                  <span className="text-[9px] font-medium text-neutral-300">
+                    Herramienta extra · Árbol con fotos
+                  </span>
+                </span>
+                <ExternalLink className="w-3 h-3 text-[#D4AF37] shrink-0" />
+              </a>
             </nav>
 
             {/* Right: Actions (Notifications, Language & Panels) */}
@@ -266,11 +307,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <button
                     type="button"
                     onClick={onOpenRepresentativePanel}
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-[#FFE885] bg-[#16130D] border border-[#D4AF37]/60 hover:bg-[#221B11] hover:border-[#FFDF73] transition-all shadow cursor-pointer whitespace-nowrap"
+                    className="flex items-center gap-1.5 px-2.5 xl:px-3 py-2 rounded-xl text-xs font-bold text-[#FFE885] bg-[#16130D] border border-[#D4AF37]/60 hover:bg-[#221B11] hover:border-[#FFDF73] transition-all shadow cursor-pointer whitespace-nowrap"
                     title="Panel para Representantes y Delegados: Cargar Camadas, Homologaciones e Iniciales"
                   >
                     <FileText className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    <span>Panel Representante</span>
+                    <span className="hidden xl:inline">Panel Representante</span>
+                    <span className="xl:hidden">Representantes</span>
                   </button>
                 )}
 
@@ -436,7 +478,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   Secciones de la Plataforma:
                 </span>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {[...primaryNavLinks, ...moreNavLinks].map((link, idx) => (
+                  {[...primaryNavLinks, ...moreNavLinks.filter((m) => !m.hideOnXl)].map((link, idx) => (
                     <a
                       key={link.href}
                       href={link.href}
@@ -450,27 +492,27 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
               </div>
 
-              {/* EXTERNAL PARTNER TOOL (Clearly separated from official INBR verification) */}
+              {/* EXTERNAL PARTNER TOOL (Clearly labeled extra tool for photo pedigree trees) */}
               <div className="pt-2 border-t border-neutral-800/80 space-y-1.5">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-neutral-400 block font-bold">
-                  Plataforma Externa Asociada (No es registro INBR):
+                <span className="text-[10px] font-mono uppercase tracking-wider text-[#D4AF37] block font-bold">
+                  Herramienta Extra Externa:
                 </span>
                 <a
                   href="https://thebullybloodsdata.com"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center justify-between p-3 rounded-xl bg-[#12100C] border border-neutral-700/80 hover:border-[#D4AF37]/60 text-neutral-200 hover:text-[#FFE885] text-xs font-bold transition-all"
+                  className="flex items-center justify-between p-3 rounded-xl bg-[#16130B] border border-[#D4AF37]/50 hover:border-[#FFE885] text-[#FFE885] text-xs font-bold transition-all"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Dna className="w-4 h-4 text-[#D4AF37] shrink-0" />
                     <div className="min-w-0 text-left">
-                      <div className="truncate">ICCR Bloods Data (Sitio Externo)</div>
-                      <div className="text-[10px] font-normal text-neutral-400 truncate">
-                        Árboles visuales y líneas de sangre externas
+                      <div className="truncate">INBR ICCR Bloods Data</div>
+                      <div className="text-[10px] font-normal text-neutral-300 leading-snug">
+                        Herramienta extra · Genera tu árbol genealógico con fotos
                       </div>
                     </div>
                   </div>
-                  <ExternalLink className="w-3.5 h-3.5 text-neutral-400 shrink-0 ml-2" />
+                  <ExternalLink className="w-3.5 h-3.5 text-[#D4AF37] shrink-0 ml-2" />
                 </a>
               </div>
             </div>

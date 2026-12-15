@@ -154,13 +154,13 @@ export const Footer: React.FC = () => {
             </div>
             <div>
               <span className="text-[10px] uppercase tracking-wider text-[#D4AF37] font-semibold block mb-0.5">
-                Plataforma Externa Aliada (No es buscador oficial de folios INBR)
+                Herramienta Extra Externa (No es buscador oficial de folios INBR)
               </span>
               <h5 className="text-xs font-bold text-white">
-                ICCR Bloods Data · The Bully Bloods Data
+                INBR ICCR Bloods Data
               </h5>
               <p className="text-[11px] text-neutral-400 leading-relaxed mt-0.5">
-                Sitio web externo independiente que colabora con INBR para consultar pedigrees visuales y líneas de sangre externas. Para verificar tu registro oficial INBR, usa la sección Verificación de Pedigree.
+                Herramienta extra independiente que trabaja en conjunto con INBR para generar árboles genealógicos con fotos. Para verificar tu registro oficial INBR, usa la sección Verificación de Pedigree.
               </p>
             </div>
           </div>
@@ -171,7 +171,7 @@ export const Footer: React.FC = () => {
             rel="noopener noreferrer"
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#14120C] border border-[#D4AF37]/50 hover:border-[#FFE885] hover:bg-[#1E1A10] text-xs font-bold text-[#FFE885] transition-all whitespace-nowrap shrink-0"
           >
-            <span>Abrir ICCR Bloods Data</span>
+            <span>Abrir INBR ICCR Bloods Data</span>
             <ExternalLink className="w-3.5 h-3.5" />
           </a>
         </div>
