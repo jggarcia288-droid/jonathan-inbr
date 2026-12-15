@@ -95,6 +95,13 @@ export const GallerySection: React.FC = () => {
     }
   };
 
+  const handleUpdatePhotoField = (id: string, patch: Partial<GalleryPhotoItem>) => {
+    if (!isMaster) return;
+    const updated = photos.map((p) => (p.id === id ? { ...p, ...patch } : p));
+    updateContent({ galleryPhotos: updated });
+    saveDynamicContentAsync({ ...content, galleryPhotos: updated });
+  };
+
   const handleReplacePhotoFile = async (id: string, file: File) => {
     if (!isMaster) return;
     try {
@@ -106,7 +113,8 @@ export const GallerySection: React.FC = () => {
       setTimeout(() => setSaveStatus(null), 3000);
     } catch (err) {
       console.error(err);
-      alert('Error al reemplazar la imagen.');
+      setSaveStatus('Error al reemplazar la imagen.');
+      setTimeout(() => setSaveStatus(null), 3000);
     }
   };
 
@@ -153,68 +161,79 @@ export const GallerySection: React.FC = () => {
 
         {/* Gallery Grid */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 sm:gap-8">
-          {photos.map((photo) => (
-            <div
-              key={photo.id}
-              onClick={() => setActivePhotoModal(photo)}
-              className="group relative rounded-3xl overflow-hidden bg-[#110F0A] border-2 border-[#D4AF37]/30 hover:border-[#D4AF37] shadow-xl hover:shadow-[0_0_35px_rgba(212,175,55,0.35)] transition-all duration-500 cursor-pointer flex flex-col hover:-translate-y-1.5"
-            >
-              {/* Image Container with Zoom effect */}
-              <div className="aspect-[4/3] w-full overflow-hidden relative bg-black">
-                <img
-                  src={photo.imageUrl}
-                  alt={photo.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center group-hover:scale-110 transition-transform duration-700"
-                  loading="lazy"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black via-black/20 to-transparent opacity-80 group-hover:opacity-60 transition-opacity" />
+          {photos.map((photo) => {
+            const topBadge = (photo.badgeLabel !== undefined ? photo.badgeLabel : 'ASOCIADO INBR').trim();
+            const bottomLabel = (photo.footerLabel !== undefined ? photo.footerLabel : 'REGISTRO OFICIAL INBR').trim();
+            const dateLabel = (photo.date || '').trim();
+            return (
+              <div
+                key={photo.id}
+                onClick={() => setActivePhotoModal(photo)}
+                className="group relative rounded-3xl overflow-hidden bg-[#110F0A] border-2 border-[#D4AF37]/30 hover:border-[#D4AF37] shadow-xl hover:shadow-[0_0_35px_rgba(212,175,55,0.35)] transition-all duration-500 cursor-pointer flex flex-col hover:-translate-y-1.5"
+              >
+                {/* Image Container with Zoom effect */}
+                <div className="aspect-[4/3] w-full overflow-hidden relative bg-black">
+                  <img
+                    src={photo.imageUrl}
+                    alt={photo.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-center group-hover:scale-110 transition-transform duration-700"
+                    loading="lazy"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black via-black/20 to-transparent opacity-80 group-hover:opacity-60 transition-opacity" />
 
-                {/* Badge: Asociado INBR */}
-                <div className="absolute top-3 left-3 flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/85 backdrop-blur-md border border-[#D4AF37]/60 text-[10px] font-mono font-bold text-[#FFE885] uppercase tracking-wider shadow">
-                  <User className="w-3 h-3 text-[#D4AF37]" />
-                  <span>ASOCIADO INBR</span>
-                </div>
+                  {/* Badge superior (editable o vacío para ocultar) */}
+                  {topBadge && (
+                    <div className="absolute top-3 left-3 flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/85 backdrop-blur-md border border-[#D4AF37]/60 text-[10px] font-mono font-bold text-[#FFE885] uppercase tracking-wider shadow">
+                      <User className="w-3 h-3 text-[#D4AF37]" />
+                      <span>{topBadge}</span>
+                    </div>
+                  )}
 
-                {/* Magnifier Hover Icon */}
-                <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                  <div className="w-12 h-12 rounded-full bg-black/80 border-2 border-[#D4AF37] text-[#FFE885] flex items-center justify-center shadow-xl scale-90 group-hover:scale-100 transition-transform">
-                    <ZoomIn className="w-6 h-6" />
+                  {/* Magnifier Hover Icon */}
+                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                    <div className="w-12 h-12 rounded-full bg-black/80 border-2 border-[#D4AF37] text-[#FFE885] flex items-center justify-center shadow-xl scale-90 group-hover:scale-100 transition-transform">
+                      <ZoomIn className="w-6 h-6" />
+                    </div>
                   </div>
-                </div>
 
-                {photo.date && (
-                  <div className="absolute bottom-3 right-3 px-2.5 py-0.5 rounded-full bg-black/80 backdrop-blur-md text-[10px] font-mono text-neutral-300 border border-neutral-700">
-                    {photo.date}
-                  </div>
-                )}
-              </div>
-
-              {/* Card Footer Info */}
-              <div className="p-5 flex-1 flex flex-col justify-between space-y-2">
-                <div>
-                  <h3 className="text-base sm:text-lg font-black text-white font-serif-luxury group-hover:text-[#FFE885] transition-colors leading-snug">
-                    {photo.title}
-                  </h3>
-                  {photo.description && (
-                    <p className="text-xs text-neutral-400 mt-1 line-clamp-2 leading-relaxed">
-                      {photo.description}
-                    </p>
+                  {dateLabel && (
+                    <div className="absolute bottom-3 right-3 px-2.5 py-0.5 rounded-full bg-black/80 backdrop-blur-md text-[10px] font-mono text-neutral-300 border border-neutral-700">
+                      {dateLabel}
+                    </div>
                   )}
                 </div>
 
-                <div className="pt-3 border-t border-neutral-800 flex items-center justify-between text-[11px] font-mono text-[#D4AF37]">
-                  <span className="flex items-center gap-1">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>REGISTRO OFICIAL INBR</span>
-                  </span>
-                  <span className="text-neutral-400 group-hover:text-white transition-colors">
-                    Ver foto completa →
-                  </span>
+                {/* Card Footer Info */}
+                <div className="p-5 flex-1 flex flex-col justify-between space-y-2">
+                  <div>
+                    <h3 className="text-base sm:text-lg font-black text-white font-serif-luxury group-hover:text-[#FFE885] transition-colors leading-snug">
+                      {photo.title}
+                    </h3>
+                    {photo.description && photo.description.trim() && (
+                      <p className="text-xs text-neutral-400 mt-1 line-clamp-2 leading-relaxed">
+                        {photo.description}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="pt-3 border-t border-neutral-800 flex items-center justify-between gap-2 text-[11px] font-mono text-[#D4AF37]">
+                    {bottomLabel ? (
+                      <span className="flex items-center gap-1 min-w-0 truncate">
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span className="truncate">{bottomLabel}</span>
+                      </span>
+                    ) : (
+                      <span />
+                    )}
+                    <span className="text-neutral-400 group-hover:text-white transition-colors whitespace-nowrap shrink-0">
+                      Ver foto completa →
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Empty state */}
@@ -372,45 +391,120 @@ export const GallerySection: React.FC = () => {
                   Fotos Actuales en la Galería ({photos.length}):
                 </h5>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-72 overflow-y-auto p-1">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-96 overflow-y-auto p-1">
                   {photos.map((item) => (
                     <div
                       key={item.id}
-                      className="p-3 rounded-xl bg-[#16130C] border border-neutral-800 flex items-center justify-between gap-3 hover:border-[#D4AF37]/50 transition-colors"
+                      className="p-3.5 rounded-xl bg-[#16130C] border border-neutral-800 space-y-2.5 hover:border-[#D4AF37]/50 transition-colors"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <img
-                          src={item.imageUrl}
-                          alt={item.title}
-                          className="w-12 h-12 object-cover rounded-lg border border-neutral-700 shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-white truncate">{item.title}</p>
-                          <p className="text-[11px] text-neutral-400 truncate">{item.description || 'Sin descripción'}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <img
+                            src={item.imageUrl}
+                            alt={item.title}
+                            className="w-12 h-12 object-cover rounded-lg border border-neutral-700 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <input
+                              type="text"
+                              value={item.title}
+                              onChange={(e) => handleUpdatePhotoField(item.id, { title: e.target.value })}
+                              placeholder="Título..."
+                              className="w-full px-2 py-1 rounded bg-black border border-neutral-700 text-xs font-bold text-white focus:border-[#D4AF37]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <label
+                            className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-neutral-300 hover:text-white hover:border-[#D4AF37] cursor-pointer transition-all"
+                            title="Reemplazar archivo de imagen"
+                          >
+                            <ImageIcon className="w-3.5 h-3.5" />
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={(e) => e.target.files?.[0] && handleReplacePhotoFile(item.id, e.target.files[0])}
+                              className="hidden"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePhoto(item.id)}
+                            className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-rose-400 hover:text-white hover:bg-rose-950 hover:border-rose-600 transition-all cursor-pointer"
+                            title="Eliminar foto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <label
-                          className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-neutral-300 hover:text-white hover:border-[#D4AF37] cursor-pointer transition-all"
-                          title="Reemplazar archivo de imagen"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5" />
+                      <div>
+                        <div className="flex items-center justify-between mb-0.5">
+                          <label className="text-[10px] font-mono text-neutral-400 uppercase">Descripción:</label>
+                          {item.description && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdatePhotoField(item.id, { description: '' })}
+                              className="text-[10px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                            >
+                              Quitar descripción
+                            </button>
+                          )}
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={item.description || ''}
+                          onChange={(e) => handleUpdatePhotoField(item.id, { description: e.target.value })}
+                          placeholder="Descripción (deja vacío para ocultar)..."
+                          className="w-full px-2 py-1 rounded bg-black border border-neutral-700 text-[11px] text-neutral-200 focus:border-[#D4AF37] resize-none"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <div className="flex items-center justify-between mb-0.5">
+                            <label className="text-[9px] font-mono text-neutral-400 uppercase">Etiqueta Sup.:</label>
+                            {(item.badgeLabel ?? 'ASOCIADO INBR') !== '' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdatePhotoField(item.id, { badgeLabel: '' })}
+                                className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                              >
+                                Quitar
+                              </button>
+                            )}
+                          </div>
                           <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => e.target.files?.[0] && handleReplacePhotoFile(item.id, e.target.files[0])}
-                            className="hidden"
+                            type="text"
+                            value={item.badgeLabel !== undefined ? item.badgeLabel : 'ASOCIADO INBR'}
+                            onChange={(e) => handleUpdatePhotoField(item.id, { badgeLabel: e.target.value })}
+                            placeholder="Vacío para quitar"
+                            className="w-full px-2 py-1 rounded bg-black border border-neutral-700 text-[10px] text-[#FFE885] font-mono focus:border-[#D4AF37]"
                           />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => handleDeletePhoto(item.id)}
-                          className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-rose-400 hover:text-white hover:bg-rose-950 hover:border-rose-600 transition-all cursor-pointer"
-                          title="Eliminar foto"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between mb-0.5">
+                            <label className="text-[9px] font-mono text-neutral-400 uppercase">Etiqueta Inf.:</label>
+                            {(item.footerLabel ?? 'REGISTRO OFICIAL INBR') !== '' && (
+                              <button
+                                type="button"
+                                onClick={() => handleUpdatePhotoField(item.id, { footerLabel: '' })}
+                                className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                              >
+                                Quitar
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            value={item.footerLabel !== undefined ? item.footerLabel : 'REGISTRO OFICIAL INBR'}
+                            onChange={(e) => handleUpdatePhotoField(item.id, { footerLabel: e.target.value })}
+                            placeholder="Vacío para quitar"
+                            className="w-full px-2 py-1 rounded bg-black border border-neutral-700 text-[10px] text-emerald-300 font-mono focus:border-[#D4AF37]"
+                          />
+                        </div>
                       </div>
                     </div>
                   ))}

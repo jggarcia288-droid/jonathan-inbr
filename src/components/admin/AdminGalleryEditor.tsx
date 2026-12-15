@@ -17,12 +17,14 @@ interface AdminGalleryEditorProps {
   isAdmin: boolean;
   photos: GalleryPhotoItem[];
   onChange: (updated: GalleryPhotoItem[]) => void;
+  onSaveToSupabase?: () => void;
 }
 
 export const AdminGalleryEditor: React.FC<AdminGalleryEditorProps> = ({
   isAdmin,
   photos,
   onChange,
+  onSaveToSupabase,
 }) => {
   const [activeCategory, setActiveCategory] = useState<string>('ALL');
   const [isUploading, setIsUploading] = useState<boolean>(false);
@@ -124,14 +126,26 @@ export const AdminGalleryEditor: React.FC<AdminGalleryEditorProps> = ({
         </div>
 
         {isAdmin ? (
-          <button
-            type="button"
-            onClick={() => setShowAddModal(true)}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all shadow-lg shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            <span>+ Subir Foto a Galería</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowAddModal(true)}
+              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black text-black bg-gold-gradient hover:brightness-110 active:scale-95 transition-all shadow-lg shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4 stroke-[3]" />
+              <span>+ Subir Foto a Galería</span>
+            </button>
+            {onSaveToSupabase && (
+              <button
+                type="button"
+                onClick={onSaveToSupabase}
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-black text-white bg-emerald-700 hover:bg-emerald-600 active:scale-95 transition-all shadow-lg shrink-0 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Guardar en Supabase</span>
+              </button>
+            )}
+          </div>
         ) : (
           <span className="text-[10px] font-mono text-neutral-400 bg-neutral-900 px-3 py-1.5 rounded-xl border border-neutral-800 flex items-center gap-1.5">
             <Lock className="w-3.5 h-3.5 text-[#D4AF37]" />
@@ -350,6 +364,80 @@ export const AdminGalleryEditor: React.FC<AdminGalleryEditorProps> = ({
                     />
                   </div>
 
+                  <div>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <label className="text-[9px] font-mono text-neutral-500 uppercase block">
+                        Descripción (Pocket / Detalles):
+                      </label>
+                      {photo.description && (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdatePhotoField(photo.id, { description: '' })}
+                          className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          Quitar
+                        </button>
+                      )}
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={photo.description || ''}
+                      onChange={(e) => handleUpdatePhotoField(photo.id, { description: e.target.value })}
+                      placeholder="Vacío para ocultar descripción"
+                      className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-800 text-neutral-200 text-[11px] focus:border-[#D4AF37] resize-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="flex items-center justify-between mb-0.5">
+                        <label className="text-[9px] font-mono text-neutral-500 uppercase block">
+                          Etiqueta Sup.:
+                        </label>
+                        {(photo.badgeLabel ?? 'ASOCIADO INBR') !== '' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdatePhotoField(photo.id, { badgeLabel: '' })}
+                            className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                          >
+                            Quitar
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={photo.badgeLabel !== undefined ? photo.badgeLabel : 'ASOCIADO INBR'}
+                        onChange={(e) => handleUpdatePhotoField(photo.id, { badgeLabel: e.target.value })}
+                        placeholder="Vacío = ocultar"
+                        className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-800 text-[#FFE885] text-[10px] font-mono focus:border-[#D4AF37]"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-0.5">
+                        <label className="text-[9px] font-mono text-neutral-500 uppercase block">
+                          Etiqueta Inf.:
+                        </label>
+                        {(photo.footerLabel ?? 'REGISTRO OFICIAL INBR') !== '' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdatePhotoField(photo.id, { footerLabel: '' })}
+                            className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                          >
+                            Quitar
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={photo.footerLabel !== undefined ? photo.footerLabel : 'REGISTRO OFICIAL INBR'}
+                        onChange={(e) => handleUpdatePhotoField(photo.id, { footerLabel: e.target.value })}
+                        placeholder="Vacío = ocultar"
+                        className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-800 text-emerald-300 text-[10px] font-mono focus:border-[#D4AF37]"
+                      />
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2">
                     <div>
                       <label className="text-[9px] font-mono text-neutral-500 uppercase block mb-0.5">
@@ -375,7 +463,7 @@ export const AdminGalleryEditor: React.FC<AdminGalleryEditorProps> = ({
                         type="text"
                         value={photo.date || ''}
                         onChange={(e) => handleUpdatePhotoField(photo.id, { date: e.target.value })}
-                        placeholder="Ej: Mayo 2026"
+                        placeholder="Vacío = ocultar"
                         className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-800 text-white text-[10px] font-mono"
                       />
                     </div>

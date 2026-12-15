@@ -50,7 +50,7 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
 
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [isMinimized, setIsMinimized] = useState(false);
-  const [activeCategory, setActiveCategory] = useState<'hero' | 'about' | 'breeds' | 'team' | 'fame' | 'events' | 'contact' | 'sections'>('hero');
+  const [activeCategory, setActiveCategory] = useState<'hero' | 'about' | 'breeds' | 'team' | 'gallery' | 'fame' | 'events' | 'contact' | 'sections'>('hero');
   const [teamSubCategory, setTeamSubCategory] = useState<'executive' | 'representatives' | 'judges'>('executive');
   const [isSavingSupabase, setIsSavingSupabase] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -621,10 +621,11 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                 { id: 'about', label: '2. Quiénes Somos' },
                 { id: 'breeds', label: '3. Razas Oficiales (Fotos & Info)' },
                 { id: 'team', label: '4. Equipo Directivo & Jueces' },
-                { id: 'fame', label: '5. Salón de la Fama' },
-                { id: 'events', label: '6. Eventos & Circuitos' },
-                { id: 'contact', label: '7. Contacto & Sedes' },
-                { id: 'sections', label: '8. Secciones Visibles' },
+                { id: 'gallery', label: '5. Galería de Fotos' },
+                { id: 'fame', label: '6. Salón de la Fama' },
+                { id: 'events', label: '7. Eventos & Circuitos' },
+                { id: 'contact', label: '8. Contacto & Sedes' },
+                { id: 'sections', label: '9. Secciones Visibles' },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -1651,6 +1652,197 @@ export const LiveCmsInlineEditor: React.FC<LiveCmsInlineEditorProps> = ({ onOpen
                       onChange={(e) => handleFieldChange('footerMotto', e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl bg-black border border-neutral-700 text-white font-mono"
                     />
+                  </div>
+                </div>
+              )}
+
+              {/* TAB: GALERÍA DE FOTOS */}
+              {activeCategory === 'gallery' && (
+                <div className="space-y-4 animate-fadeIn">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-neutral-800">
+                    <div>
+                      <span className="text-xs font-mono font-bold text-[#FFE885] uppercase block">
+                        Galería Oficial de Fotos (Editar o Quitar Textos y Etiquetas)
+                      </span>
+                      <p className="text-[11px] text-neutral-400">
+                        Modifica la descripción, la etiqueta superior o la etiqueta inferior (&quot;REGISTRO OFICIAL INBR&quot;). Si dejas un campo vacío o pulsas &quot;Quitar&quot;, se ocultará de la página.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = [
+                          {
+                            id: `gal-${Date.now()}`,
+                            title: 'Nueva Fotografía Oficial',
+                            category: 'champions' as const,
+                            imageUrl: BREED_IMAGES.americanBully,
+                            description: '',
+                            date: '',
+                            badgeLabel: '',
+                            footerLabel: '',
+                          },
+                          ...(content.galleryPhotos || []),
+                        ];
+                        handleFieldChange('galleryPhotos', next);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gold-gradient text-black font-black text-xs hover:brightness-110 cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Agregar Foto</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {(content.galleryPhotos || []).map((photo, idx) => {
+                      const updateGalleryItem = (patch: Record<string, any>) => {
+                        const next = (content.galleryPhotos || []).map((item, i) =>
+                          i === idx ? { ...item, ...patch } : item
+                        );
+                        handleFieldChange('galleryPhotos', next);
+                      };
+                      return (
+                        <div
+                          key={photo.id || idx}
+                          className="p-3.5 rounded-2xl bg-black/75 border border-neutral-800 hover:border-[#D4AF37]/50 space-y-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <img
+                                src={photo.imageUrl}
+                                alt={photo.title}
+                                className="w-14 h-14 rounded-xl object-cover border border-[#D4AF37]/50 shrink-0"
+                              />
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <input
+                                  type="text"
+                                  value={photo.title}
+                                  onChange={(e) => updateGalleryItem({ title: e.target.value })}
+                                  placeholder="Título de la foto..."
+                                  className="w-full px-2.5 py-1 rounded-lg bg-[#111] border border-neutral-700 text-white font-bold text-xs focus:border-[#D4AF37]"
+                                />
+                                <input
+                                  type="text"
+                                  value={photo.date || ''}
+                                  onChange={(e) => updateGalleryItem({ date: e.target.value })}
+                                  placeholder="Fecha / lugar (vacío para ocultar)..."
+                                  className="w-full px-2.5 py-1 rounded-lg bg-[#111] border border-neutral-800 text-neutral-300 font-mono text-[10px] focus:border-[#D4AF37]"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <label
+                                className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-[#FFE885] hover:border-[#D4AF37] cursor-pointer"
+                                title="Subir / reemplazar imagen"
+                              >
+                                <UploadCloud className="w-3.5 h-3.5" />
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  className="hidden"
+                                  onChange={async (e) => {
+                                    const file = e.target.files?.[0];
+                                    if (!file) return;
+                                    setUploadingField(`gallery-${photo.id}`);
+                                    try {
+                                      const url = await uploadCmsImage(file);
+                                      updateGalleryItem({ imageUrl: url });
+                                    } finally {
+                                      setUploadingField(null);
+                                    }
+                                  }}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const next = (content.galleryPhotos || []).filter((_, i) => i !== idx);
+                                  handleFieldChange('galleryPhotos', next);
+                                }}
+                                className="p-1.5 rounded-lg bg-neutral-900 border border-neutral-700 text-rose-400 hover:bg-rose-950 cursor-pointer"
+                                title="Eliminar foto"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-[10px] font-mono text-[#FFE885] uppercase font-bold">
+                                Descripción:
+                              </label>
+                              {photo.description && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateGalleryItem({ description: '' })}
+                                  className="text-[10px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                                >
+                                  Quitar descripción
+                                </button>
+                              )}
+                            </div>
+                            <textarea
+                              rows={2}
+                              value={photo.description || ''}
+                              onChange={(e) => updateGalleryItem({ description: e.target.value })}
+                              placeholder="Descripción (deja vacío para quitar)..."
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-[#111] border border-neutral-700 text-white text-xs focus:border-[#D4AF37] resize-none"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <div className="flex items-center justify-between mb-0.5">
+                                <label className="text-[9px] font-mono text-neutral-400 uppercase font-bold">
+                                  Etiqueta Superior:
+                                </label>
+                                {(photo.badgeLabel ?? 'ASOCIADO INBR') !== '' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateGalleryItem({ badgeLabel: '' })}
+                                    className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                                  >
+                                    Quitar
+                                  </button>
+                                )}
+                              </div>
+                              <input
+                                type="text"
+                                value={photo.badgeLabel !== undefined ? photo.badgeLabel : 'ASOCIADO INBR'}
+                                onChange={(e) => updateGalleryItem({ badgeLabel: e.target.value })}
+                                placeholder="Vacío = ocultar"
+                                className="w-full px-2 py-1 rounded-lg bg-[#111] border border-neutral-700 text-[#FFE885] text-[10px] font-mono"
+                              />
+                            </div>
+                            <div>
+                              <div className="flex items-center justify-between mb-0.5">
+                                <label className="text-[9px] font-mono text-neutral-400 uppercase font-bold">
+                                  Etiqueta Inferior:
+                                </label>
+                                {(photo.footerLabel ?? 'REGISTRO OFICIAL INBR') !== '' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => updateGalleryItem({ footerLabel: '' })}
+                                    className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                                  >
+                                    Quitar
+                                  </button>
+                                )}
+                              </div>
+                              <input
+                                type="text"
+                                value={photo.footerLabel !== undefined ? photo.footerLabel : 'REGISTRO OFICIAL INBR'}
+                                onChange={(e) => updateGalleryItem({ footerLabel: e.target.value })}
+                                placeholder="Vacío = ocultar"
+                                className="w-full px-2 py-1 rounded-lg bg-[#111] border border-neutral-700 text-emerald-300 text-[10px] font-mono"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

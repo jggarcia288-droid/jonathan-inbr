@@ -2324,6 +2324,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       setFormData(patch);
                       updateContent(patch);
                     }}
+                    onSaveToSupabase={handleSaveAllDomChangesToSupabase}
                   />
                 )}
 
@@ -6554,6 +6555,103 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                                     setFormData({ ...formData, galleryPhotos: updated });
                                   }}
                                   className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-neutral-300 text-[10px]"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="flex items-center justify-between">
+                                <label className="text-[9px] font-mono text-neutral-400 uppercase block">Descripción:</label>
+                                {photo.description && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const updated = (formData.galleryPhotos || []).map((p) =>
+                                        p.id === photo.id ? { ...p, description: '' } : p
+                                      );
+                                      setFormData({ ...formData, galleryPhotos: updated });
+                                    }}
+                                    className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                                  >
+                                    Quitar
+                                  </button>
+                                )}
+                              </div>
+                              <textarea
+                                rows={2}
+                                value={photo.description || ''}
+                                onChange={(e) => {
+                                  const updated = (formData.galleryPhotos || []).map((p) =>
+                                    p.id === photo.id ? { ...p, description: e.target.value } : p
+                                  );
+                                  setFormData({ ...formData, galleryPhotos: updated });
+                                }}
+                                placeholder="Vacío para quitar descripción"
+                                className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-neutral-200 text-[11px] resize-none"
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <div className="flex items-center justify-between">
+                                  <label className="text-[9px] font-mono text-neutral-400 uppercase block">Etiqueta Sup.:</label>
+                                  {(photo.badgeLabel ?? 'ASOCIADO INBR') !== '' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const updated = (formData.galleryPhotos || []).map((p) =>
+                                          p.id === photo.id ? { ...p, badgeLabel: '' } : p
+                                        );
+                                        setFormData({ ...formData, galleryPhotos: updated });
+                                      }}
+                                      className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                                    >
+                                      Quitar
+                                    </button>
+                                  )}
+                                </div>
+                                <input
+                                  type="text"
+                                  value={photo.badgeLabel !== undefined ? photo.badgeLabel : 'ASOCIADO INBR'}
+                                  onChange={(e) => {
+                                    const updated = (formData.galleryPhotos || []).map((p) =>
+                                      p.id === photo.id ? { ...p, badgeLabel: e.target.value } : p
+                                    );
+                                    setFormData({ ...formData, galleryPhotos: updated });
+                                  }}
+                                  placeholder="Vacío = quitar"
+                                  className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-[#FFE885] text-[10px] font-mono"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex items-center justify-between">
+                                  <label className="text-[9px] font-mono text-neutral-400 uppercase block">Etiqueta Inf.:</label>
+                                  {(photo.footerLabel ?? 'REGISTRO OFICIAL INBR') !== '' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const updated = (formData.galleryPhotos || []).map((p) =>
+                                          p.id === photo.id ? { ...p, footerLabel: '' } : p
+                                        );
+                                        setFormData({ ...formData, galleryPhotos: updated });
+                                      }}
+                                      className="text-[9px] text-rose-400 hover:text-rose-300 cursor-pointer"
+                                    >
+                                      Quitar
+                                    </button>
+                                  )}
+                                </div>
+                                <input
+                                  type="text"
+                                  value={photo.footerLabel !== undefined ? photo.footerLabel : 'REGISTRO OFICIAL INBR'}
+                                  onChange={(e) => {
+                                    const updated = (formData.galleryPhotos || []).map((p) =>
+                                      p.id === photo.id ? { ...p, footerLabel: e.target.value } : p
+                                    );
+                                    setFormData({ ...formData, galleryPhotos: updated });
+                                  }}
+                                  placeholder="Vacío = quitar"
+                                  className="w-full px-2 py-1 rounded bg-[#111] border border-neutral-700 text-emerald-300 text-[10px] font-mono"
                                 />
                               </div>
                             </div>

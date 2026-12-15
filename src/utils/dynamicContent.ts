@@ -145,6 +145,8 @@ export interface GalleryPhotoItem {
   imageUrl: string;
   description?: string;
   date?: string;
+  badgeLabel?: string;
+  footerLabel?: string;
 }
 
 export interface DynamicBreedItem {
