@@ -32,6 +32,7 @@ export type AdminTabKey =
   | 'judges'
   | 'representatives'
   | 'gallery'
+  | 'breeders'
   | 'special_edition'
   | 'certifications'
   | 'champions'
@@ -113,6 +114,12 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           label: 'Galería Oficial',
           shortLabel: 'Galería',
           icon: ImageIcon,
+        },
+        {
+          id: 'breeders' as AdminTabKey,
+          label: 'Directorio de Criadores',
+          shortLabel: 'Criadores',
+          icon: ShieldCheck,
         },
         {
           id: 'special_edition' as AdminTabKey,

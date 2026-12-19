@@ -57,6 +57,7 @@ import { AdminExecutiveTeamEditor } from './admin/AdminExecutiveTeamEditor';
 import { AdminJudgesEditor } from './admin/AdminJudgesEditor';
 import { AdminRepresentativesEditor } from './admin/AdminRepresentativesEditor';
 import { AdminGalleryEditor } from './admin/AdminGalleryEditor';
+import { AdminBreedersEditor } from './admin/AdminBreedersEditor';
 import { AdminSpecialEditionEditor } from './admin/AdminSpecialEditionEditor';
 import { AdminCertificationsEditor } from './admin/AdminCertificationsEditor';
 import { AdminChampionsEditor } from './admin/AdminChampionsEditor';
@@ -1299,7 +1300,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
             el.closest('#admin-modal-container') ||
             el.closest('#cms-inline-editor') ||
             el.closest('[data-no-dom-override="true"]') ||
-            (el.closest('#equipo, #galeria') && !el.getAttribute('data-cms-key')) ||
+            (el.closest('#equipo, #galeria, #criadores') && !el.getAttribute('data-cms-key')) ||
             el.classList.contains('no-print')
           ) {
             return;
@@ -2105,6 +2106,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     {activeTab === 'representatives' && '7. Representantes'}
                     {activeTab === 'champions' && '8. Campeones & Puntos'}
                     {activeTab === 'gallery' && '9. Galería Oficial'}
+                    {activeTab === 'breeders' && 'Directorio de Criadores'}
                     {activeTab === 'special_edition' && '10. Edición Especial'}
                     {activeTab === 'certifications' && '11. Certificaciones'}
                     {activeTab === 'search' && '12. Búsqueda Ejemplares'}
@@ -2122,7 +2124,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gold-gradient text-black font-black text-xs shadow-md hover:brightness-110 active:scale-95 transition-all cursor-pointer shrink-0"
                 >
                   <MoreVertical className="w-3.5 h-3.5" />
-                  <span>{isMasterUser ? 'Módulos (16)' : 'Menú'}</span>
+                  <span>{isMasterUser ? 'Módulos (17)' : 'Menú'}</span>
                   <ChevronDown className={`w-3.5 h-3.5 transition-transform ${mobileAdminMenuOpen ? 'rotate-180' : ''}`} />
                 </button>
               </div>
@@ -2145,6 +2147,7 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                       { id: 'representatives', label: '7. Representantes & Delegados', icon: Users, desc: 'Gestión y permisos de impresión' },
                       { id: 'champions', label: '8. Campeones Oficiales & Puntos', icon: Trophy, desc: '17 campeones oficiales INBR' },
                       { id: 'gallery', label: '9. Galería Oficial de Campeones', icon: ImageIcon, desc: 'Fotografías y pistas oficiales' },
+                      { id: 'breeders', label: 'Directorio de Criadores', icon: ShieldCheck, desc: 'Criaderos, logos, titulares y WhatsApp' },
                       { id: 'special_edition', label: '10. Edición Especial de Pedigrí', icon: Sparkles, desc: 'Certificados dorados y plateados' },
                       { id: 'certifications', label: '11. Nuestras Certificaciones', icon: FileText, desc: 'Notarías y sellos internacionales' },
                       { id: 'search', label: '12. Búsqueda y Verificación', icon: Search, desc: 'Buscar por registro o microchip' },
@@ -2321,6 +2324,32 @@ export const AdminRepresentativePanelModal: React.FC<AdminRepresentativePanelMod
                     photos={formData.galleryPhotos || []}
                     onChange={(updated) => {
                       const patch = { ...formData, galleryPhotos: updated };
+                      setFormData(patch);
+                      updateContent(patch);
+                    }}
+                    onSaveToSupabase={handleSaveAllDomChangesToSupabase}
+                  />
+                )}
+
+                {/* 3B. DIRECTORIO DE CRIADORES (EXCLUSIVO MASTER) */}
+                {activeTab === 'breeders' && isMasterUser && (
+                  <AdminBreedersEditor
+                    isAdmin={isMasterUser}
+                    breeders={formData.breedersList || []}
+                    sectionTitle={formData.breedersTitle}
+                    sectionSubtitle={formData.breedersSubtitle}
+                    onTitleChange={(val) => {
+                      const patch = { ...formData, breedersTitle: val };
+                      setFormData(patch);
+                      updateContent(patch);
+                    }}
+                    onSubtitleChange={(val) => {
+                      const patch = { ...formData, breedersSubtitle: val };
+                      setFormData(patch);
+                      updateContent(patch);
+                    }}
+                    onChange={(updated) => {
+                      const patch = { ...formData, breedersList: updated };
                       setFormData(patch);
                       updateContent(patch);
                     }}

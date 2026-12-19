@@ -205,10 +205,20 @@ export interface DynamicHallOfFameItem {
 
 export interface DynamicBreederItem {
   id: string;
+  name?: string;
   kennel: string;
   owner: string;
+  breed?: string;
+  country?: string;
+  city?: string;
   location: string;
+  whatsapp?: string;
   phone: string;
+  stars?: number;
+  verified?: boolean;
+  membersSince?: string;
+  specialties?: string;
+  logoUrl?: string;
 }
 
 export interface DynamicContentConfig {
@@ -631,24 +641,105 @@ export const DEFAULT_DYNAMIC_CONTENT: DynamicContentConfig = {
   breedersList: [
     {
       id: 'brd-1',
-      kennel: '777 Kennels Official',
-      owner: 'Jonathan García',
-      location: 'Houston, Texas / CDMX',
-      phone: '+1 (832) 555-7777',
+      name: 'Imperial Bullyz International',
+      kennel: 'Imperial Bullyz International',
+      owner: 'Jonathan Garcia',
+      breed: 'American Bully (Pocket & Standard)',
+      country: 'USA / México',
+      city: 'Houston / CDMX',
+      location: 'Houston / CDMX, USA / México',
+      whatsapp: '+18327454627',
+      phone: '+18327454627',
+      stars: 5,
+      verified: true,
+      membersSince: '2016',
+      specialties: 'Líneas Tri-Color de Élite y Campeones de Ring',
+      logoUrl: '/logo-inbr.jpg',
     },
     {
       id: 'brd-2',
-      kennel: 'Supremacy Bullies',
-      owner: 'Yordi Supremacy',
-      location: 'Lima, Perú',
-      phone: '+51 987 654 321',
+      name: 'Palma Dynasties Kennel',
+      kennel: 'Palma Dynasties Kennel',
+      owner: 'Mariana Palma',
+      breed: 'Exotic Bull & Micro Bully',
+      country: 'México',
+      city: 'Guadalajara, Jalisco',
+      location: 'Guadalajara, Jalisco, México',
+      whatsapp: '+523318920192',
+      phone: '+523318920192',
+      stars: 5,
+      verified: true,
+      membersSince: '2018',
+      specialties: 'Exotic Bull con certificación cardiorrespiratoria',
+      logoUrl: '/logo-inbr.jpg',
     },
     {
       id: 'brd-3',
-      kennel: 'Lone Star Bullies',
+      name: 'Lone Star Bullyz Texas',
+      kennel: 'Lone Star Bullyz Texas',
       owner: 'Carlos Otero',
-      location: 'Texas, USA',
-      phone: '+1 832 555 0199',
+      breed: 'American Bully XL & Pocket',
+      country: 'USA',
+      city: 'San Antonio, Texas',
+      location: 'San Antonio, Texas, USA',
+      whatsapp: '+18325550199',
+      phone: '+18325550199',
+      stars: 5,
+      verified: true,
+      membersSince: '2015',
+      specialties: 'Gigantes gentiles con osamenta densa',
+      logoUrl: '/logo-inbr.jpg',
+    },
+    {
+      id: 'brd-4',
+      name: 'Supremacy Kennel Internacional',
+      kennel: 'Supremacy Kennel Internacional',
+      owner: 'Yordi Supremacy',
+      breed: 'French Bulldog & Shorty Bull',
+      country: 'Perú',
+      city: 'Lima',
+      location: 'Lima, Perú',
+      whatsapp: '+51987654321',
+      phone: '+51987654321',
+      stars: 5,
+      verified: true,
+      membersSince: '2019',
+      specialties: 'Fluffy importados y sangre europea',
+      logoUrl: '/logo-inbr.jpg',
+    },
+    {
+      id: 'brd-5',
+      name: 'Andes Kennel Oficial',
+      kennel: 'Andes Kennel Oficial',
+      owner: 'Criadero Andes Oficial',
+      breed: 'English Bulldog & APBT',
+      country: 'Ecuador',
+      city: 'Guayaquil',
+      location: 'Guayaquil, Ecuador',
+      whatsapp: '+593990000000',
+      phone: '+593990000000',
+      stars: 5,
+      verified: true,
+      membersSince: '2020',
+      specialties: 'Preservación de morfología clásica y temperamento',
+      logoUrl: '/logo-inbr.jpg',
+    },
+    {
+      id: 'brd-6',
+      name: 'Duran Iron Kennels',
+      kennel: 'Duran Iron Kennels',
+      owner: 'Tonny Duran',
+      breed: 'American Pit Bull Terrier & Bully Classic',
+      country: 'Colombia',
+      city: 'Medellín',
+      location: 'Medellín, Colombia',
+      whatsapp: '+573001239876',
+      phone: '+573001239876',
+      stars: 5,
+      verified: true,
+      membersSince: '2017',
+      specialties: 'Atletas de salto, conformación y obediencia',
+      logoUrl: '/logo-inbr.jpg',
     },
   ],
 
@@ -1151,8 +1242,8 @@ export function assignDeterministicDomIds(): void {
     let counter = 0;
     candidates.forEach((el) => {
       if (isIgnoredAdminElement(el)) return;
-      // Never assign positional dom_* IDs inside dynamic #equipo or #galeria cards
-      if (el.closest('#equipo, #galeria') && !el.getAttribute('data-cms-key')) return;
+      // Never assign positional dom_* IDs inside dynamic #equipo, #galeria or #criadores cards
+      if (el.closest('#equipo, #galeria, #criadores') && !el.getAttribute('data-cms-key')) return;
       const rawText = el.textContent?.trim() || '';
       if (!rawText || rawText.length < 3) return;
       counter++;
@@ -1167,7 +1258,7 @@ export function assignDeterministicDomIds(): void {
 
 export function applyCustomTextOverridesToDom(overrides?: Record<string, string>) {
   if (typeof document === 'undefined' || !overrides) return;
-  const entries = Object.entries(overrides).filter(([key]) => !/^dom_(equipo|galeria)_/i.test(key));
+  const entries = Object.entries(overrides).filter(([key]) => !/^dom_(equipo|galeria|criadores)_/i.test(key));
   if (entries.length === 0) return;
 
   // Ensure all public DOM elements have deterministic data-dom-id attributes on clean sessions/mobile
@@ -1178,14 +1269,14 @@ export function applyCustomTextOverridesToDom(overrides?: Record<string, string>
     try {
       // 1. Selector by data-cms-key or data-dom-id
       const el = document.querySelector(`[data-cms-key="${key}"], [data-dom-id="${key}"]`);
-      if (el && !isIgnoredAdminElement(el) && !(el.closest('#equipo, #galeria') && !el.getAttribute('data-cms-key')) && el.textContent !== val) {
+      if (el && !isIgnoredAdminElement(el) && !(el.closest('#equipo, #galeria, #criadores') && !el.getAttribute('data-cms-key')) && el.textContent !== val) {
         el.textContent = val;
         return;
       }
       // 2. CSS selector if valid
       if (key.startsWith('#') || key.startsWith('.')) {
         const elSel = document.querySelector(key);
-        if (elSel && !isIgnoredAdminElement(elSel) && !(elSel.closest('#equipo, #galeria') && !elSel.getAttribute('data-cms-key')) && elSel.textContent !== val) {
+        if (elSel && !isIgnoredAdminElement(elSel) && !(elSel.closest('#equipo, #galeria, #criadores') && !elSel.getAttribute('data-cms-key')) && elSel.textContent !== val) {
           elSel.textContent = val;
         }
       }
@@ -1398,8 +1489,8 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
 
   const cleanOverrides: Record<string, string> = {};
   Object.entries(rawOverrides).forEach(([k, v]) => {
-    // Strip legacy positional dom_equipo_* and dom_galeria_* overrides which scramble dynamic cards
-    if (/^dom_(equipo|galeria)_/i.test(k)) return;
+    // Strip legacy positional dom_equipo_*, dom_galeria_* and dom_criadores_* overrides which scramble dynamic cards
+    if (/^dom_(equipo|galeria|criadores)_/i.test(k)) return;
     if (!isMauro(k) && !isMauro(String(v))) {
       cleanOverrides[k] = cleanOfficialTerm(String(v));
     }
@@ -1573,8 +1664,34 @@ function sanitizeDynamicConfig(config: DynamicContentConfig): DynamicContentConf
       title: (ev.title || '').replace(/Mauro\s*Silva/gi, 'Directiva Oficial INBR'),
       banner: isLegacyStockUrl(ev.banner) ? BREED_IMAGES.heroBanner : sanitizeImage(ev.banner),
     })),
-    breedersList: (brdList || [])
-      .filter((b) => !isMauro(b.owner) && !isMauro(b.kennel)),
+    breedersList: ensureUniqueTeamIds(
+      (brdList || [])
+        .filter((b) => !isMauro(b.owner) && !isMauro(b.kennel || b.name))
+        .map((b) => {
+          const kennelName = (b.name || b.kennel || '').trim() || 'Criadero Oficial INBR';
+          const rawPhone = (b.whatsapp || b.phone || '').trim();
+          const cityVal = (b.city || '').trim() || (b.location ? b.location.split(',')[0]?.trim() : '');
+          const countryVal = (b.country || '').trim() || (b.location && b.location.includes(',') ? b.location.split(',').slice(1).join(',').trim() : '');
+          return {
+            ...b,
+            name: kennelName,
+            kennel: kennelName,
+            owner: (b.owner || '').trim(),
+            breed: (b.breed || 'American Bully').trim(),
+            city: cityVal,
+            country: countryVal,
+            location: b.location || [cityVal, countryVal].filter(Boolean).join(', '),
+            whatsapp: rawPhone,
+            phone: rawPhone,
+            stars: typeof b.stars === 'number' && b.stars >= 1 && b.stars <= 5 ? b.stars : 5,
+            verified: b.verified !== false,
+            membersSince: b.membersSince || '',
+            specialties: b.specialties ?? '',
+            logoUrl: sanitizeImage(b.logoUrl) || '/logo-inbr.jpg',
+          };
+        }),
+      'brd'
+    ),
     specialEditionList: (spList || [])
       .filter((s) => !isMauro(s.owner))
       .map((s) => {
